@@ -7,6 +7,14 @@ landed. Larger staged work belongs under `plans/`.
 Every entry follows the documentation requirements in `AGENTS.md`: purpose,
 reason, location, implementation guidance, and verification.
 
+## Desktop UI
+
+### Prototype a separate `pert-ui` frontend over typed operations
+- **Purpose:** Establish whether a desktop workbench can browse source files, inspect bounded analysis results, and review planned exports without coupling domain crates to a UI framework.
+- **Why:** `amiga-operations` already provides typed requests, results, progress events, cancellation, source resolution, and digest-checked write plans. `pert-ui` provides a native app, virtualized collections, image display, progress controls, and UI mailboxes, but no native file dialog or filesystem-backed browser.
+- **Where:** Add a frontend under `tools/` depending on `amiga-operations` and the public `pert-ui` facade; keep UI and platform dependencies out of the domain crates and the existing CLI.
+- **How:** Start with a synthetic-file survey and ADF listing in a split view, showing warnings and source checksums; run operations on a worker, deliver bounded progress and final results to the UI thread, and use the host-supplied file browser listings. Then add one decoded-image preview and a prepare/review/commit export flow that displays and approves the exact write-plan digest. Verify headless with synthetic media and test a native session on each intended platform before claiming support.
+
 ## Control Flow & Disassembly
 
 ### Avoid full-image copies when decoding near the end of an image
