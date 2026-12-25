@@ -245,8 +245,7 @@ fn classify(region: &[u8], code_len: usize) -> (DataPreview, usize) {
 /// The printable bytes before the first NUL, when there is a NUL inside the
 /// region and the run is at least `minimum` bytes long.
 fn printable_run(region: &[u8], minimum: usize) -> Option<&[u8]> {
-    let nul = region.iter().position(|byte| *byte == 0)?;
-    let run = &region[..nul];
+    let (run, _) = region.split_once(|byte| *byte == 0)?;
     (run.len() >= minimum && run.iter().all(|byte| is_printable(*byte))).then_some(run)
 }
 

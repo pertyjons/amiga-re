@@ -14,6 +14,8 @@ use m68000::isa::Isa;
 use m68000::memory_access::MemoryAccess;
 use serde::Serialize;
 
+use crate::code_view::CodeView;
+
 mod jump_tables;
 
 /// How many owners one instruction records before propagation stops.
@@ -1046,17 +1048,7 @@ fn routine_entry_evidence(analysis: &ControlFlowAnalysis, target: u32) -> bool {
 
 fn decode(code: &[u8], address: u32, owner: u32) -> Option<DecodedInstruction> {
     let start = usize::try_from(address).ok()?;
-    let padded;
-    let mut memory = if code.len().saturating_sub(start) < 10 {
-        padded = {
-            let mut bytes = code.to_vec();
-            bytes.resize(code.len().checked_add(10)?, 0);
-            bytes
-        };
-        padded.as_slice()
-    } else {
-        code
-    };
+    let mut memory = CodeView(code);
     let mut words = memory.iter_u16(address);
     let instruction = Instruction::from_memory(&mut words).ok()?;
     let decoded_end = if is_movec(instruction.opcode) {
@@ -1277,6 +1269,61 @@ pub(crate) fn is_return(isa: Isa) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_at_the_end_of_an_image_without_accepting_truncation() {
+        // (encoding, disassembly) for lengths 2, 4, 6, and 10, plus MOVEC, whose
+        // length the decoder itself does not know.
+        for encoded in [
+            &[0x4e, 0x75][..],
+            &[0x30, 0x3a, 0x00, 0x10],
+            &[0x4e, 0xb9, 0x00, 0x00, 0x00, 0x20],
+            &[0x23, 0xfc, 0x12, 0x34, 0x56, 0x78, 0x00, 0x01, 0x00, 0x00],
+            &[0x4e, 0x7b, 0x08, 0x01],
+        ] {
+            let mut code = vec![0x4e, 0x71, 0x4e, 0x71];
+            code.extend_from_slice(encoded);
+            let length = u32::try_from(encoded.len()).unwrap();
+
+            let at_end = decode(&code, 4, 4).expect("complete at the end");
+            assert_eq!(at_end.end, 4 + length);
+            assert_eq!(at_end.encoded, encoded);
+
+            // The same bytes with room to spare decode to the same instruction.
+            let mut roomy = code.clone();
+            roomy.extend_from_slice(&[0; 32]);
+            let inside = decode(&roomy, 4, 4).expect("complete inside");
+            assert_eq!(at_end.end, inside.end);
+            assert_eq!(at_end.encoded, inside.encoded);
+            assert_eq!(
+                at_end.instruction.disassemble(),
+                inside.instruction.disassemble()
+            );
+
+            for missing in 1..=encoded.len() {
+                let truncated = &code[..code.len() - missing];
+                assert!(
+                    decode(truncated, 4, 4).is_none(),
+                    "{encoded:02x?} without its last {missing} byte(s)"
+                );
+            }
+        }
+        assert!(decode(&[0x4e, 0x75], 0x1000, 0).is_none());
+        assert!(decode(&[0x4e, 0x75], u32::MAX - 1, 0).is_none());
+    }
+
+    #[test]
+    fn a_pc_relative_operand_at_the_end_keeps_its_real_address() {
+        // MOVE.W (d16,PC),D0 as the last instruction, reading offset 0:
+        // the extension word is at 6, so the displacement is -6.
+        let code = [0x4e, 0x71, 0x4e, 0x71, 0x30, 0x3a, 0xff, 0xfa];
+        let decoded = decode(&code, 4, 4).expect("complete at the end");
+        assert_eq!(decoded.instruction.pc, 4);
+        assert!(matches!(
+            decoded.instruction.operands,
+            Operands::SizeEffectiveAddressEffectiveAddress(_, _, AddressingMode::Pciwd(6, -6))
+        ));
+    }
 
     #[test]
     fn follows_calls_branches_and_fallthrough() {

@@ -10,8 +10,9 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 FALLBACKS = {
     ("m68000", "0.2.3"): "m68000-0.2.3-MPL-2.0.txt",
-    ("jsonschema-regex", "0.49.1"): "jsonschema-0.49.1-MIT.txt",
-    ("jsonschema-value", "0.49.1"): "jsonschema-0.49.1-MIT.txt",
+    ("jsonschema-graph", "0.67.0"): "jsonschema-0.67.0-MIT.txt",
+    ("jsonschema-regex", "0.67.0"): "jsonschema-0.67.0-MIT.txt",
+    ("jsonschema-value", "0.67.0"): "jsonschema-0.67.0-MIT.txt",
     ("uuid-simd", "0.8.0"): "simd-0.8.0-MIT.txt",
     ("vsimd", "0.8.0"): "simd-0.8.0-MIT.txt",
 }

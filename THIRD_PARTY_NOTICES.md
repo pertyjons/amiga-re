@@ -20,103 +20,103 @@ SHA-256: `320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa`
 - LICENSE-APACHE: [notice 8ada45cd9f843acf](#notice-8ada45cd9f843acf)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## ahash 0.8.12
+## ahash 0.8.17
 
 License: `MIT OR Apache-2.0`.
 Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com>
-Source: <https://static.crates.io/crates/ahash/ahash-0.8.12.crate>
-SHA-256: `5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75`
+Source: <https://static.crates.io/crates/ahash/ahash-0.8.17.crate>
+SHA-256: `ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 0444c6991eead682](#notice-0444c6991eead682)
 
-## aho-corasick 1.1.4
+## aho-corasick 1.1.5
 
 License: `Unlicense OR MIT`.
 Authors: Andrew Gallant <jamslam@gmail.com>
-Source: <https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.4.crate>
-SHA-256: `ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301`
+Source: <https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate>
+SHA-256: `c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba`
 
 - COPYING: [notice 01c266bced4a434d](#notice-01c266bced4a434d)
 - LICENSE-MIT: [notice 0f96a83840e146e4](#notice-0f96a83840e146e4)
 - UNLICENSE: [notice 7e12e5df4bae12cb](#notice-7e12e5df4bae12cb)
 
-## allocator-api2 0.2.21
+## allocator-api2 0.2.22
 
 License: `MIT OR Apache-2.0`.
 Authors: Zakarum <zaq.dev@icloud.com>
-Source: <https://static.crates.io/crates/allocator-api2/allocator-api2-0.2.21.crate>
-SHA-256: `683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923`
+Source: <https://static.crates.io/crates/allocator-api2/allocator-api2-0.2.22.crate>
+SHA-256: `57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## anstream 1.0.0
+## anstream 1.0.1
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/anstream/anstream-1.0.0.crate>
-SHA-256: `824a212faf96e9acacdbd09febd34438f8f711fb84e09a8916013cd7815ca28d`
+Source: <https://static.crates.io/crates/anstream/anstream-1.0.1.crate>
+SHA-256: `85c097ce94629611e0a15ef1078a2fe2ce3b4a0f4b44708e85eeb09dd5f188eb`
+
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
+- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
+
+## anstyle 1.0.15
+
+License: `MIT OR Apache-2.0`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/anstyle/anstyle-1.0.15.crate>
+SHA-256: `6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7`
 
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## anstyle 1.0.14
+## anstyle-parse 1.0.1
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/anstyle/anstyle-1.0.14.crate>
-SHA-256: `940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000`
+Source: <https://static.crates.io/crates/anstyle-parse/anstyle-parse-1.0.1.crate>
+SHA-256: `a0571a23d2188b4aae7adc1df454cc81d6232cf37674fa717ac119f6c74d0dc1`
 
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## anstyle-parse 1.0.0
+## anstyle-query 1.1.6
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/anstyle-parse/anstyle-parse-1.0.0.crate>
-SHA-256: `52ce7f38b242319f7cabaa6813055467063ecdc9d355bbb4ce0c68908cd8130e`
+Source: <https://static.crates.io/crates/anstyle-query/anstyle-query-1.1.6.crate>
+SHA-256: `76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f`
 
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## anstyle-query 1.1.5
+## anstyle-wincon 3.0.12
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/anstyle-query/anstyle-query-1.1.5.crate>
-SHA-256: `40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc`
+Source: <https://static.crates.io/crates/anstyle-wincon/anstyle-wincon-3.0.12.crate>
+SHA-256: `2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221`
 
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## anstyle-wincon 3.0.11
-
-License: `MIT OR Apache-2.0`.
-Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/anstyle-wincon/anstyle-wincon-3.0.11.crate>
-SHA-256: `291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d`
-
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
-- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
-
-## anyhow 1.0.104
+## anyhow 1.0.105
 
 License: `MIT OR Apache-2.0`.
 Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/anyhow/anyhow-1.0.104.crate>
-SHA-256: `330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470`
+Source: <https://static.crates.io/crates/anyhow/anyhow-1.0.105.crate>
+SHA-256: `2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## autocfg 1.5.1
+## autocfg 1.5.2
 
 License: `Apache-2.0 OR MIT`.
 Authors: Josh Stone <cuviper@gmail.com>
-Source: <https://static.crates.io/crates/autocfg/autocfg-1.5.1.crate>
-SHA-256: `f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53`
+Source: <https://static.crates.io/crates/autocfg/autocfg-1.5.2.crate>
+SHA-256: `107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 27995d58ad5c1145](#notice-27995d58ad5c1145)
@@ -141,22 +141,22 @@ SHA-256: `5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7`
 - LICENSE-APACHE: [notice 8173d5c29b4f956d](#notice-8173d5c29b4f956d)
 - LICENSE-MIT: [notice f51ac2c59a222f74](#notice-f51ac2c59a222f74)
 
-## bitflags 2.13.1
+## bitflags 2.13.2
 
 License: `MIT OR Apache-2.0`.
 Authors: The Rust Project Developers
-Source: <https://static.crates.io/crates/bitflags/bitflags-2.13.1.crate>
-SHA-256: `b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da`
+Source: <https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate>
+SHA-256: `3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
 
-## block-buffer 0.12.1
+## block-buffer 0.12.3
 
 License: `MIT OR Apache-2.0`.
 Authors: RustCrypto Developers
-Source: <https://static.crates.io/crates/block-buffer/block-buffer-0.12.1.crate>
-SHA-256: `d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa`
+Source: <https://static.crates.io/crates/block-buffer/block-buffer-0.12.3.crate>
+SHA-256: `43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88`
 
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
 - LICENSE-MIT: [notice 98181e7249d0c017](#notice-98181e7249d0c017)
@@ -170,12 +170,12 @@ SHA-256: `dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c`
 
 - LICENSE: [notice 010492e490b92ec8](#notice-010492e490b92ec8)
 
-## bumpalo 3.20.3
+## bumpalo 3.20.4
 
 License: `MIT OR Apache-2.0`.
 Authors: Nick Fitzgerald <fitzgen@gmail.com>
-Source: <https://static.crates.io/crates/bumpalo/bumpalo-3.20.3.crate>
-SHA-256: `72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649`
+Source: <https://static.crates.io/crates/bumpalo/bumpalo-3.20.4.crate>
+SHA-256: `87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 65f94e99ddaf4f5d](#notice-65f94e99ddaf4f5d)
@@ -201,112 +201,112 @@ SHA-256: `95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797`
 - LICENSE-MIT: [notice 9df9ba60a11af705](#notice-9df9ba60a11af705)
 - LICENSE-ZLIB: [notice 84b34dd7608f7fb9](#notice-84b34dd7608f7fb9)
 
-## bytemuck_derive 1.12.0
+## bytemuck_derive 1.12.1
 
 License: `Zlib OR Apache-2.0 OR MIT`.
 Authors: Lokathor <zefria@gmail.com>
-Source: <https://static.crates.io/crates/bytemuck_derive/bytemuck_derive-1.12.0.crate>
-SHA-256: `fc0e56a716f1e132ff6bf4bdac1c944a3fcdc1cae65f70a4a2a1ac3b401d2d1f`
+Source: <https://static.crates.io/crates/bytemuck_derive/bytemuck_derive-1.12.1.crate>
+SHA-256: `6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c`
 
 - LICENSE-APACHE: [notice e3ba223bb1423f0a](#notice-e3ba223bb1423f0a)
 - LICENSE-MIT: [notice 9df9ba60a11af705](#notice-9df9ba60a11af705)
 - LICENSE-ZLIB: [notice 84b34dd7608f7fb9](#notice-84b34dd7608f7fb9)
 
-## cfg-if 1.0.4
+## cfg-if 1.0.5
 
 License: `MIT OR Apache-2.0`.
 Authors: Alex Crichton <alex@alexcrichton.com>
-Source: <https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate>
-SHA-256: `9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801`
+Source: <https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate>
+SHA-256: `4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
 
-## chrono 0.4.45
+## chrono 0.4.46
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/chrono/chrono-0.4.45.crate>
-SHA-256: `1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327`
+Source: <https://static.crates.io/crates/chrono/chrono-0.4.46.crate>
+SHA-256: `5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb`
 
 - LICENSE.txt: [notice 946c9835d8034d24](#notice-946c9835d8034d24)
 
-## clap 4.6.6
+## clap 4.6.10
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/clap/clap-4.6.6.crate>
-SHA-256: `473c7e07f409a8d772161724aa8db6a765a2532a70f9667eeb7b49d3d02fbdca`
+Source: <https://static.crates.io/crates/clap/clap-4.6.10.crate>
+SHA-256: `50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3`
+
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
+- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
+
+## clap_builder 4.6.10
+
+License: `MIT OR Apache-2.0`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/clap_builder/clap_builder-4.6.10.crate>
+SHA-256: `a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590`
+
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
+- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
+
+## clap_derive 4.6.9
+
+License: `MIT OR Apache-2.0`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/clap_derive/clap_derive-4.6.9.crate>
+SHA-256: `b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7`
+
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
+- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
+
+## clap_lex 1.1.2
+
+License: `MIT OR Apache-2.0`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/clap_lex/clap_lex-1.1.2.crate>
+SHA-256: `e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79`
+
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
+- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
+
+## colorchoice 1.0.6
+
+License: `MIT OR Apache-2.0`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/colorchoice/colorchoice-1.0.6.crate>
+SHA-256: `8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e`
 
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## clap_builder 4.6.6
-
-License: `MIT OR Apache-2.0`.
-Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/clap_builder/clap_builder-4.6.6.crate>
-SHA-256: `7b48fea5a88e9ae728a2dcbedbfc0e730f7d60da42e1cb049a83c9fb8b789889`
-
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
-- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
-
-## clap_derive 4.6.4
-
-License: `MIT OR Apache-2.0`.
-Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/clap_derive/clap_derive-4.6.4.crate>
-SHA-256: `d012d2b9d65aca7f18f4d9878a045bc17899bba951561ba5ec3c2ba1eed9a061`
-
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
-- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
-
-## clap_lex 1.1.0
-
-License: `MIT OR Apache-2.0`.
-Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/clap_lex/clap_lex-1.1.0.crate>
-SHA-256: `c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9`
-
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
-- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
-
-## colorchoice 1.0.5
-
-License: `MIT OR Apache-2.0`.
-Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/colorchoice/colorchoice-1.0.5.crate>
-SHA-256: `1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570`
-
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
-- LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
-
-## const-oid 0.10.2
+## const-oid 0.10.3
 
 License: `Apache-2.0 OR MIT`.
 Authors: RustCrypto Developers
-Source: <https://static.crates.io/crates/const-oid/const-oid-0.10.2.crate>
-SHA-256: `a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c`
+Source: <https://static.crates.io/crates/const-oid/const-oid-0.10.3.crate>
+SHA-256: `be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a`
 
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
 - LICENSE-MIT: [notice 73b9dc2e79c73089](#notice-73b9dc2e79c73089)
 
-## cpufeatures 0.3.0
+## cpufeatures 0.3.2
 
 License: `MIT OR Apache-2.0`.
 Authors: RustCrypto Developers
-Source: <https://static.crates.io/crates/cpufeatures/cpufeatures-0.3.0.crate>
-SHA-256: `8b2a41393f66f16b0823bb79094d54ac5fbd34ab292ddafb9a0456ac9f87d201`
+Source: <https://static.crates.io/crates/cpufeatures/cpufeatures-0.3.2.crate>
+SHA-256: `792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f`
 
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
-- LICENSE-MIT: [notice ae9baa7beea91027](#notice-ae9baa7beea91027)
+- LICENSE-MIT: [notice 73b9dc2e79c73089](#notice-73b9dc2e79c73089)
 
-## crc32fast 1.5.0
+## crc32fast 1.5.6
 
 License: `MIT OR Apache-2.0`.
 Authors: Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>
-Source: <https://static.crates.io/crates/crc32fast/crc32fast-1.5.0.crate>
-SHA-256: `9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511`
+Source: <https://static.crates.io/crates/crc32fast/crc32fast-1.5.6.crate>
+SHA-256: `fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945`
 
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 61d383b05b87d78f](#notice-61d383b05b87d78f)
@@ -321,12 +321,12 @@ SHA-256: `ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453`
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
 - LICENSE-MIT: [notice d2e7ec5355c96eea](#notice-d2e7ec5355c96eea)
 
-## data-encoding 2.11.0
+## data-encoding 2.11.1
 
 License: `MIT`.
-Authors: Julien Cretin <git@ia0.eu>
-Source: <https://static.crates.io/crates/data-encoding/data-encoding-2.11.0.crate>
-SHA-256: `a4ae5f15dda3c708c0ade84bfee31ccab44a3da4f88015ed22f63732abe300c8`
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/data-encoding/data-encoding-2.11.1.crate>
+SHA-256: `4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06`
 
 - LICENSE: [notice b68ad1a3367b8254](#notice-b68ad1a3367b8254)
 
@@ -350,41 +350,32 @@ SHA-256: `f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2`
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
 - LICENSE-MIT: [notice af59cea35d7f5e27](#notice-af59cea35d7f5e27)
 
-## displaydoc 0.2.6
+## email_address 0.2.10
 
 License: `MIT OR Apache-2.0`.
-Authors: Jane Lusby <jlusby@yaah.dev>
-Source: <https://static.crates.io/crates/displaydoc/displaydoc-0.2.6.crate>
-SHA-256: `1ac70aa55017e108007fbaf5aa0f54b021c98f92ff8af59d42eda9da96e3dd4f`
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/email_address/email_address-0.2.10.crate>
+SHA-256: `5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21`
 
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
+- LICENSE-APACHE: [notice c71d239df91726fc](#notice-c71d239df91726fc)
+- LICENSE-MIT: [notice d7750dc93743ed53](#notice-d7750dc93743ed53)
 
-## email_address 0.2.9
-
-License: `MIT`.
-Authors: Simon Johnston <johnstonskj@gmail.com>
-Source: <https://static.crates.io/crates/email_address/email_address-0.2.9.crate>
-SHA-256: `e079f19b08ca6239f47f8ba8509c11cf3ea30095831f7fed61441475edd8c449`
-
-- LICENSE: [notice 39712155836e5c10](#notice-39712155836e5c10)
-
-## equivalent 1.0.2
+## equivalent 1.0.3
 
 License: `Apache-2.0 OR MIT`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/equivalent/equivalent-1.0.2.crate>
-SHA-256: `877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f`
+Source: <https://static.crates.io/crates/equivalent/equivalent-1.0.3.crate>
+SHA-256: `00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 7365cc8878a1d7ce](#notice-7365cc8878a1d7ce)
 
-## fancy-regex 0.18.0
+## fancy-regex 0.21.0
 
 License: `MIT`.
 Authors: Raph Levien <raph@google.com>, Robin Stocker <robin@nibor.org>, Keith Hall <keith.hall@available.systems>
-Source: <https://static.crates.io/crates/fancy-regex/fancy-regex-0.18.0.crate>
-SHA-256: `e1e1dacd0d2082dfcf1351c4bdd566bbe89a2b263235a2b50058f1e130a47277`
+Source: <https://static.crates.io/crates/fancy-regex/fancy-regex-0.21.0.crate>
+SHA-256: `f4c0c707940e9d2a4b631e00c38ca68e562893adadfb411ec81e4dad22e052f2`
 
 - AUTHORS: [notice d5fca2653c88ad02](#notice-d5fca2653c88ad02)
 - LICENSE: [notice 3bc70e239e912727](#notice-3bc70e239e912727)
@@ -399,12 +390,12 @@ SHA-256: `1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c`
 - LICENSE-APACHE: [notice 0d542e0c8804e39a](#notice-0d542e0c8804e39a)
 - LICENSE-MIT: [notice c77a4cf9da729987](#notice-c77a4cf9da729987)
 
-## flate2 1.1.9
+## flate2 1.1.11
 
 License: `MIT OR Apache-2.0`.
 Authors: Alex Crichton <alex@alexcrichton.com>, Josh Triplett <josh@joshtriplett.org>
-Source: <https://static.crates.io/crates/flate2/flate2-1.1.9.crate>
-SHA-256: `843fba2746e448b37e26a819579957415c8cef339bf08564fe8b7ddbd959573c`
+Source: <https://static.crates.io/crates/flate2/flate2-1.1.11.crate>
+SHA-256: `626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 025436edff4cfcdd](#notice-025436edff4cfcdd)
@@ -427,32 +418,22 @@ SHA-256: `77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb`
 
 - LICENSE: [notice b1181a40b2a7b25c](#notice-b1181a40b2a7b25c)
 
-## fraction 0.15.4
-
-License: `MIT OR Apache-2.0`.
-Authors: dnsl48 <dnsl48@gmail.com>
-Source: <https://static.crates.io/crates/fraction/fraction-0.15.4.crate>
-SHA-256: `e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
-
-## getrandom 0.3.4
+## getrandom 0.4.4
 
 License: `MIT OR Apache-2.0`.
 Authors: The Rand Project Developers
-Source: <https://static.crates.io/crates/getrandom/getrandom-0.3.4.crate>
-SHA-256: `899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd`
+Source: <https://static.crates.io/crates/getrandom/getrandom-0.4.4.crate>
+SHA-256: `5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f`
 
 - LICENSE-APACHE: [notice aaff376532ea30a0](#notice-aaff376532ea30a0)
-- LICENSE-MIT: [notice 29e9fe5074bd27e0](#notice-29e9fe5074bd27e0)
+- LICENSE-MIT: [notice 523a42c25d245dde](#notice-523a42c25d245dde)
 
-## hashbrown 0.17.1
+## hashbrown 0.17.2
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/hashbrown/hashbrown-0.17.1.crate>
-SHA-256: `ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a`
+Source: <https://static.crates.io/crates/hashbrown/hashbrown-0.17.2.crate>
+SHA-256: `735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice ff8f68cb076caf8c](#notice-ff8f68cb076caf8c)
@@ -477,105 +458,22 @@ SHA-256: `7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70`
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice f7bdb3426d045cd5](#notice-f7bdb3426d045cd5)
 
-## hybrid-array 0.4.13
+## hybrid-array 0.4.16
 
 License: `MIT OR Apache-2.0`.
 Authors: RustCrypto Developers
-Source: <https://static.crates.io/crates/hybrid-array/hybrid-array-0.4.13.crate>
-SHA-256: `818356c5132c1fede50f837ca96afbe78ff42413047f4abb886217845e1b6c8c`
+Source: <https://static.crates.io/crates/hybrid-array/hybrid-array-0.4.16.crate>
+SHA-256: `bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89`
 
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
 - LICENSE-MIT: [notice 70c9d40f1f9545c3](#notice-70c9d40f1f9545c3)
 
-## icu_collections 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_collections/icu_collections-2.2.0.crate>
-SHA-256: `2984d1cd16c883d7935b9e07e44071dca8d917fd52ecc02c04d5fa0b5a3f191c`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## icu_locale_core 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_locale_core/icu_locale_core-2.2.0.crate>
-SHA-256: `92219b62b3e2b4d88ac5119f8904c10f8f61bf7e95b640d25ba3075e6cac2c29`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## icu_normalizer 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_normalizer/icu_normalizer-2.2.0.crate>
-SHA-256: `c56e5ee99d6e3d33bd91c5d85458b6005a22140021cc324cea84dd0e72cff3b4`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## icu_normalizer_data 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_normalizer_data/icu_normalizer_data-2.2.0.crate>
-SHA-256: `da3be0ae77ea334f4da67c12f149704f19f81d1adf7c51cf482943e84a2bad38`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## icu_properties 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_properties/icu_properties-2.2.0.crate>
-SHA-256: `bee3b67d0ea5c2cca5003417989af8996f8604e34fb9ddf96208a033901e70de`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## icu_properties_data 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_properties_data/icu_properties_data-2.2.0.crate>
-SHA-256: `8e2bbb201e0c04f7b4b3e14382af113e17ba4f63e2c9d2ee626b720cbce54a14`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## icu_provider 2.2.0
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/icu_provider/icu_provider-2.2.0.crate>
-SHA-256: `139c4cf31c8b5f33d7e199446eff9c1e02decfc2f0eec2c8d71f65befa45b421`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## idna 1.1.0
-
-License: `MIT OR Apache-2.0`.
-Authors: The rust-url developers
-Source: <https://static.crates.io/crates/idna/idna-1.1.0.crate>
-SHA-256: `3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice b38f11f6096706e6](#notice-b38f11f6096706e6)
-
-## idna_adapter 1.2.2
-
-License: `Apache-2.0 OR MIT`.
-Authors: The rust-url developers
-Source: <https://static.crates.io/crates/idna_adapter/idna_adapter-1.2.2.crate>
-SHA-256: `cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 8b43ce8accd61e9d](#notice-8b43ce8accd61e9d)
-
-## indexmap 2.14.0
+## indexmap 2.15.0
 
 License: `Apache-2.0 OR MIT`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/indexmap/indexmap-2.14.0.crate>
-SHA-256: `d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9`
+Source: <https://static.crates.io/crates/indexmap/indexmap-2.15.0.crate>
+SHA-256: `79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice ecc269ef87fd38a1](#notice-ecc269ef87fd38a1)
@@ -590,81 +488,71 @@ SHA-256: `a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695`
 - LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## itoa 1.0.18
+## itoa 1.0.19
 
 License: `MIT OR Apache-2.0`.
 Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/itoa/itoa-1.0.18.crate>
-SHA-256: `8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682`
+Source: <https://static.crates.io/crates/itoa/itoa-1.0.19.crate>
+SHA-256: `3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## js-sys 0.3.103
+## js-sys 0.3.108
 
 License: `MIT OR Apache-2.0`.
 Authors: The wasm-bindgen Developers
-Source: <https://static.crates.io/crates/js-sys/js-sys-0.3.103.crate>
-SHA-256: `53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102`
+Source: <https://static.crates.io/crates/js-sys/js-sys-0.3.108.crate>
+SHA-256: `33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
 
-## jsonschema 0.49.1
+## jsonschema 0.67.0
 
 License: `MIT`.
 Authors: Dmitry Dygalo <dmitry@dygalo.dev>
-Source: <https://static.crates.io/crates/jsonschema/jsonschema-0.49.1.crate>
-SHA-256: `9cc9116a0f75b7336e55eb2a2a0ddef86c37cadf02924a571751aa123d5a0290`
+Source: <https://static.crates.io/crates/jsonschema/jsonschema-0.67.0.crate>
+SHA-256: `061b5844292e0a0d04dd380535a212efb4bf30a8fc1bb08bbef2a91f2dd880fd`
 
 - LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
 
-## jsonschema-regex 0.49.1
+## jsonschema-graph 0.67.0
 
 License: `MIT`.
 Authors: Dmitry Dygalo <dmitry@dygalo.dev>
-Source: <https://static.crates.io/crates/jsonschema-regex/jsonschema-regex-0.49.1.crate>
-SHA-256: `628a1f02bda4651d9a6088ee6386a92f0ee96255b0c99e9dfe1be91bf83bd838`
+Source: <https://static.crates.io/crates/jsonschema-graph/jsonschema-graph-0.67.0.crate>
+SHA-256: `562c65aecec1eaa9953d8e7bda8d1c45a62f99a25604bd40d7fb25013c9f185d`
 
-- https://raw.githubusercontent.com/Stranger6667/jsonschema/e157402705596c6335261f79d54d4c79221a20d6/LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
+- https://raw.githubusercontent.com/Stranger6667/jsonschema/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b/LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
 
-## jsonschema-value 0.49.1
+## jsonschema-regex 0.67.0
 
 License: `MIT`.
 Authors: Dmitry Dygalo <dmitry@dygalo.dev>
-Source: <https://static.crates.io/crates/jsonschema-value/jsonschema-value-0.49.1.crate>
-SHA-256: `75d94a372f8d81d070fd405065c6b1168d8248d1d6adad073ac708de254698c6`
+Source: <https://static.crates.io/crates/jsonschema-regex/jsonschema-regex-0.67.0.crate>
+SHA-256: `5b5be83ca0dc377cc2faa38cfe82265c72a27fb84f520c86f0c3840624320b45`
 
-- https://raw.githubusercontent.com/Stranger6667/jsonschema/e157402705596c6335261f79d54d4c79221a20d6/LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
+- https://raw.githubusercontent.com/Stranger6667/jsonschema/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b/LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
 
-## lazy_static 1.5.0
+## jsonschema-value 0.67.0
 
-License: `MIT OR Apache-2.0`.
-Authors: Marvin Löbel <loebel.marvin@gmail.com>
-Source: <https://static.crates.io/crates/lazy_static/lazy_static-1.5.0.crate>
-SHA-256: `bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe`
+License: `MIT`.
+Authors: Dmitry Dygalo <dmitry@dygalo.dev>
+Source: <https://static.crates.io/crates/jsonschema-value/jsonschema-value-0.67.0.crate>
+SHA-256: `19679c4dfd7c10a27432b8159b09c5ab068b16e3f4d345553923cf52b5faaec2`
 
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 0621878e61f0d0fd](#notice-0621878e61f0d0fd)
+- https://raw.githubusercontent.com/Stranger6667/jsonschema/fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b/LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
 
-## libc 0.2.188
+## libc 0.2.192
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/libc/libc-0.2.188.crate>
-SHA-256: `22053b6a34f84abc97f9129e61334f40174659a1b9bd18c970b83db6a9a6348b`
+Source: <https://static.crates.io/crates/libc/libc-0.2.192.crate>
+SHA-256: `8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 123a331b5dbf04c3](#notice-123a331b5dbf04c3)
-
-## litemap 0.8.2
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/litemap/litemap-0.8.2.crate>
-SHA-256: `92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
 
 ## lock_api 0.4.14
 
@@ -685,12 +573,12 @@ SHA-256: `ae608876c3e5b088c53d7b310dda17bae1b5aa33cb61a5824e7bc730a3f9c7fe`
 
 - https://raw.githubusercontent.com/Stovent/m68000/cd4e0b1e02e811660b6ce1876d040f7f79682014/LICENSE: [notice 1f256ecad1928805](#notice-1f256ecad1928805)
 
-## memchr 2.8.3
+## memchr 2.8.4
 
 License: `Unlicense OR MIT`.
 Authors: Andrew Gallant <jamslam@gmail.com>, bluss
-Source: <https://static.crates.io/crates/memchr/memchr-2.8.3.crate>
-SHA-256: `cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98`
+Source: <https://static.crates.io/crates/memchr/memchr-2.8.4.crate>
+SHA-256: `4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36`
 
 - COPYING: [notice 01c266bced4a434d](#notice-01c266bced4a434d)
 - LICENSE-MIT: [notice 0f96a83840e146e4](#notice-0f96a83840e146e4)
@@ -717,15 +605,17 @@ SHA-256: `1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316`
 - LICENSE-MIT.md: [notice 799e9ca9d179295e](#notice-799e9ca9d179295e)
 - LICENSE-ZLIB.md: [notice 0a54e647fe541046](#notice-0a54e647fe541046)
 
-## num 0.4.3
+## miniz_oxide 0.9.1
 
-License: `MIT OR Apache-2.0`.
-Authors: The Rust Project Developers
-Source: <https://static.crates.io/crates/num/num-0.4.3.crate>
-SHA-256: `35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23`
+License: `MIT OR Zlib OR Apache-2.0`.
+Authors: Frommi <daniil.liferenko@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com
+Source: <https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate>
+SHA-256: `b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c`
 
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
+- LICENSE: [notice 4108245a1f2df9d4](#notice-4108245a1f2df9d4)
+- LICENSE-APACHE.md: [notice 0d542e0c8804e39a](#notice-0d542e0c8804e39a)
+- LICENSE-MIT.md: [notice 799e9ca9d179295e](#notice-799e9ca9d179295e)
+- LICENSE-ZLIB.md: [notice 0a54e647fe541046](#notice-0a54e647fe541046)
 
 ## num-bigint 0.4.8
 
@@ -737,51 +627,12 @@ SHA-256: `c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367`
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
 
-## num-cmp 0.1.0
-
-License: `MIT/Apache-2.0`.
-Authors: Kang Seonghoon <public+git@mearie.org>
-Source: <https://static.crates.io/crates/num-cmp/num-cmp-0.1.0.crate>
-SHA-256: `63335b2e2c34fae2fb0aa2cecfd9f0832a1e24b3b32ecec612c3426d46dc8aaa`
-
-- LICENSE.txt: [notice 3bb1e548250b3acc](#notice-3bb1e548250b3acc)
-
-## num-complex 0.4.6
+## num-integer 0.1.47
 
 License: `MIT OR Apache-2.0`.
 Authors: The Rust Project Developers
-Source: <https://static.crates.io/crates/num-complex/num-complex-0.4.6.crate>
-SHA-256: `73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
-
-## num-integer 0.1.46
-
-License: `MIT OR Apache-2.0`.
-Authors: The Rust Project Developers
-Source: <https://static.crates.io/crates/num-integer/num-integer-0.1.46.crate>
-SHA-256: `7969661fd2958a5cb096e56c8e1ad0444ac2bbcd0061bd28660485a44879858f`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
-
-## num-iter 0.1.46
-
-License: `MIT OR Apache-2.0`.
-Authors: The Rust Project Developers
-Source: <https://static.crates.io/crates/num-iter/num-iter-0.1.46.crate>
-SHA-256: `c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
-
-## num-rational 0.4.2
-
-License: `MIT OR Apache-2.0`.
-Authors: The Rust Project Developers
-Source: <https://static.crates.io/crates/num-rational/num-rational-0.4.2.crate>
-SHA-256: `f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824`
+Source: <https://static.crates.io/crates/num-integer/num-integer-0.1.47.crate>
+SHA-256: `7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
@@ -855,6 +706,16 @@ SHA-256: `9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220`
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice b38f11f6096706e6](#notice-b38f11f6096706e6)
 
+## pin-project-lite 0.2.19
+
+License: `Apache-2.0 OR MIT`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.19.crate>
+SHA-256: `f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe`
+
+- LICENSE-APACHE: [notice 0d542e0c8804e39a](#notice-0d542e0c8804e39a)
+- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
+
 ## png 0.18.1
 
 License: `MIT OR Apache-2.0`.
@@ -864,15 +725,6 @@ SHA-256: `60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice eaf40297c75da471](#notice-eaf40297c75da471)
-
-## potential_utf 0.1.5
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/potential_utf/potential_utf-0.1.5.crate>
-SHA-256: `0103b1cef7ec0cf76490e969665504990193874ea05c85ff9bab8b911d0a0564`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
 
 ## proc-macro2 1.0.107
 
@@ -894,14 +746,14 @@ SHA-256: `1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001`
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## r-efi 5.3.0
+## r-efi 7.2.0
 
 License: `MIT OR Apache-2.0 OR LGPL-2.1-or-later`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/r-efi/r-efi-5.3.0.crate>
-SHA-256: `69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f`
+Source: <https://static.crates.io/crates/r-efi/r-efi-7.2.0.crate>
+SHA-256: `985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4`
 
-- AUTHORS: [notice ff92bed461f50338](#notice-ff92bed461f50338)
+- AUTHORS: [notice cfb1806058da8317](#notice-cfb1806058da8317)
 
 ## redox_syscall 0.5.18
 
@@ -912,61 +764,61 @@ SHA-256: `ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d`
 
 - LICENSE: [notice efcfee7981ff7243](#notice-efcfee7981ff7243)
 
-## ref-cast 1.0.26
+## ref-cast 1.0.27
 
 License: `MIT OR Apache-2.0`.
 Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/ref-cast/ref-cast-1.0.26.crate>
-SHA-256: `216e8f773d7923bcba9ceb86a86c93cabb3903a11872fc3f138c49630e50b96d`
+Source: <https://static.crates.io/crates/ref-cast/ref-cast-1.0.27.crate>
+SHA-256: `7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## ref-cast-impl 1.0.26
+## ref-cast-impl 1.0.27
 
 License: `MIT OR Apache-2.0`.
 Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/ref-cast-impl/ref-cast-impl-1.0.26.crate>
-SHA-256: `2c9283685feec7d69af75fb0e858d5e7378f33fe4fc699383b2916ab9273e03c`
+Source: <https://static.crates.io/crates/ref-cast-impl/ref-cast-impl-1.0.27.crate>
+SHA-256: `92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## referencing 0.49.1
+## referencing 0.67.0
 
 License: `MIT`.
 Authors: Dmitry Dygalo <dmitry@dygalo.dev>
-Source: <https://static.crates.io/crates/referencing/referencing-0.49.1.crate>
-SHA-256: `978badf4419c9d0e1bc6e7466e99277f829d768257670c46d88121ca75e34bf7`
+Source: <https://static.crates.io/crates/referencing/referencing-0.67.0.crate>
+SHA-256: `99d1575e5d3d1e095cf0ef4921d921074813f9599aa22ce3b2b9ed70a07d7c2d`
 
 - LICENSE: [notice 117829c3ca21efb1](#notice-117829c3ca21efb1)
 
-## regex 1.13.1
+## regex 1.13.2
 
 License: `MIT OR Apache-2.0`.
 Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
-Source: <https://static.crates.io/crates/regex/regex-1.13.1.crate>
-SHA-256: `f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d`
+Source: <https://static.crates.io/crates/regex/regex-1.13.2.crate>
+SHA-256: `9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
 
-## regex-automata 0.4.16
+## regex-automata 0.4.19
 
 License: `MIT OR Apache-2.0`.
 Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
-Source: <https://static.crates.io/crates/regex-automata/regex-automata-0.4.16.crate>
-SHA-256: `8fcfdb36bda0c880c5931cdc7a2bcdc8ba4556847b9d912bca70bc94708711ad`
+Source: <https://static.crates.io/crates/regex-automata/regex-automata-0.4.19.crate>
+SHA-256: `41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
 
-## regex-syntax 0.8.11
+## regex-syntax 0.8.12
 
 License: `MIT OR Apache-2.0`.
 Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
-Source: <https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate>
-SHA-256: `d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4`
+Source: <https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.12.crate>
+SHA-256: `d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 6485b8ed310d3f03](#notice-6485b8ed310d3f03)
@@ -992,62 +844,62 @@ SHA-256: `94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49`
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice fb77f0a9c53e473a](#notice-fb77f0a9c53e473a)
 
-## serde 1.0.229
+## serde 1.0.230
 
 License: `MIT OR Apache-2.0`.
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/serde/serde-1.0.229.crate>
-SHA-256: `4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba`
+Source: <https://static.crates.io/crates/serde/serde-1.0.230.crate>
+SHA-256: `8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## serde_core 1.0.229
+## serde_core 1.0.230
 
 License: `MIT OR Apache-2.0`.
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate>
-SHA-256: `67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48`
+Source: <https://static.crates.io/crates/serde_core/serde_core-1.0.230.crate>
+SHA-256: `10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## serde_derive 1.0.229
+## serde_derive 1.0.230
 
 License: `MIT OR Apache-2.0`.
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/serde_derive/serde_derive-1.0.229.crate>
-SHA-256: `e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348`
+Source: <https://static.crates.io/crates/serde_derive/serde_derive-1.0.230.crate>
+SHA-256: `b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## serde_json 1.0.151
-
-License: `MIT OR Apache-2.0`.
-Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/serde_json/serde_json-1.0.151.crate>
-SHA-256: `c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14`
-
-- LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
-- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
-
-## serde_spanned 1.1.1
+## serde_json 1.0.157
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/serde_spanned/serde_spanned-1.1.1.crate>
-SHA-256: `6662b5879511e06e8999a8a235d848113e942c9124f211511b16466ee2995f26`
+Source: <https://static.crates.io/crates/serde_json/serde_json-1.0.157.crate>
+SHA-256: `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc`
 
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
+- LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
+- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
+
+## serde_spanned 1.1.3
+
+License: `MIT OR Apache-2.0`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/serde_spanned/serde_spanned-1.1.3.crate>
+SHA-256: `9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782`
+
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## sha2 0.11.0
+## sha2 0.11.3
 
 License: `MIT OR Apache-2.0`.
 Authors: RustCrypto Developers
-Source: <https://static.crates.io/crates/sha2/sha2-0.11.0.crate>
-SHA-256: `446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4`
+Source: <https://static.crates.io/crates/sha2/sha2-0.11.3.crate>
+SHA-256: `820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c`
 
 - LICENSE-APACHE: [notice a9040321c3712d8f](#notice-a9040321c3712d8f)
 - LICENSE-MIT: [notice 831e0f43ad0bf014](#notice-831e0f43ad0bf014)
@@ -1061,25 +913,15 @@ SHA-256: `3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea`
 
 - LICENSE.md: [notice 42a35170233e83e1](#notice-42a35170233e83e1)
 
-## smallvec 1.15.2
+## smallvec 1.16.7
 
 License: `MIT OR Apache-2.0`.
 Authors: The Servo Project Developers
-Source: <https://static.crates.io/crates/smallvec/smallvec-1.15.2.crate>
-SHA-256: `8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90`
+Source: <https://static.crates.io/crates/smallvec/smallvec-1.16.7.crate>
+SHA-256: `a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b`
 
 - LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
 - LICENSE-MIT: [notice 0b28172679e0009b](#notice-0b28172679e0009b)
-
-## stable_deref_trait 1.2.1
-
-License: `MIT OR Apache-2.0`.
-Authors: Robert Grosse <n210241048576@gmail.com>
-Source: <https://static.crates.io/crates/stable_deref_trait/stable_deref_trait-1.2.1.crate>
-SHA-256: `6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 5e05b024f653a5ce](#notice-5e05b024f653a5ce)
 
 ## strsim 0.11.1
 
@@ -1118,92 +960,83 @@ SHA-256: `872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297`
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## syn 3.0.2
+## syn 3.0.10
 
 License: `MIT OR Apache-2.0`.
 Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/syn/syn-3.0.2.crate>
-SHA-256: `a207d6d6a2b7fc470b80443726053f18a2481b7e1eee970597051596567987a3`
+Source: <https://static.crates.io/crates/syn/syn-3.0.10.crate>
+SHA-256: `4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 
-## synstructure 0.13.2
+## thiserror 2.0.24
+
+License: `MIT OR Apache-2.0`.
+Authors: David Tolnay <dtolnay@gmail.com>
+Source: <https://static.crates.io/crates/thiserror/thiserror-2.0.24.crate>
+SHA-256: `c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6`
+
+- LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
+- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
+
+## thiserror-impl 2.0.24
+
+License: `MIT OR Apache-2.0`.
+Authors: David Tolnay <dtolnay@gmail.com>
+Source: <https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.24.crate>
+SHA-256: `a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1`
+
+- LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
+- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
+
+## tokio 1.55.0
 
 License: `MIT`.
-Authors: Nika Layzell <nika@thelayzells.com>
-Source: <https://static.crates.io/crates/synstructure/synstructure-0.13.2.crate>
-SHA-256: `728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2`
+Authors: Tokio Contributors <team@tokio.rs>
+Source: <https://static.crates.io/crates/tokio/tokio-1.55.0.crate>
+SHA-256: `ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e`
 
-- LICENSE: [notice 219920e865eee70b](#notice-219920e865eee70b)
+- LICENSE: [notice 253cd04c6714889d](#notice-253cd04c6714889d)
 
-## thiserror 2.0.20
-
-License: `MIT OR Apache-2.0`.
-Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/thiserror/thiserror-2.0.20.crate>
-SHA-256: `ec86235f5fcc2a73650310756d2ac5b138a5780bbbdfae3eeccec992c435ba4f`
-
-- LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
-- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
-
-## thiserror-impl 2.0.20
-
-License: `MIT OR Apache-2.0`.
-Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.20.crate>
-SHA-256: `bc04cd3e1236dd4a98afca4569f2deb3f120e5422a4023be2cb683f8486292af`
-
-- LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
-- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
-
-## tinystr 0.8.3
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/tinystr/tinystr-0.8.3.crate>
-SHA-256: `c8323304221c2a851516f22236c5722a72eaa19749016521d6dff0824447d96d`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## toml 1.1.6+spec-1.1.0
+## toml 1.2.3+spec-1.1.0
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/toml/toml-1.1.6+spec-1.1.0.crate>
-SHA-256: `920602543f0911ab71da12c50d59701da54c196d1a2bf5cb4b75667f137a406a`
+Source: <https://static.crates.io/crates/toml/toml-1.2.3+spec-1.1.0.crate>
+SHA-256: `26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073`
 
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## toml_datetime 1.1.1+spec-1.1.0
+## toml_datetime 1.1.3+spec-1.1.0
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/toml_datetime/toml_datetime-1.1.1+spec-1.1.0.crate>
-SHA-256: `3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7`
+Source: <https://static.crates.io/crates/toml_datetime/toml_datetime-1.1.3+spec-1.1.0.crate>
+SHA-256: `173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49`
 
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## toml_parser 1.1.3+spec-1.1.0
+## toml_parser 1.1.7+spec-1.1.0
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/toml_parser/toml_parser-1.1.3+spec-1.1.0.crate>
-SHA-256: `1d38ac1cf9b95face32296c0a3ede1fdc270627c9d9c02a7274dd6d960dc4d56`
+Source: <https://static.crates.io/crates/toml_parser/toml_parser-1.1.7+spec-1.1.0.crate>
+SHA-256: `0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a`
 
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
-## toml_writer 1.1.2+spec-1.1.0
+## toml_writer 1.2.0+spec-1.1.0
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/toml_writer/toml_writer-1.1.2+spec-1.1.0.crate>
-SHA-256: `7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2`
+Source: <https://static.crates.io/crates/toml_writer/toml_writer-1.2.0+spec-1.1.0.crate>
+SHA-256: `009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a`
 
-- LICENSE-APACHE: [notice c6596eb7be8581c1](#notice-c6596eb7be8581c1)
+- LICENSE-APACHE: [notice 249fdb6694467dd6](#notice-249fdb6694467dd6)
 - LICENSE-MIT: [notice 6efb0476a1cc0850](#notice-6efb0476a1cc0850)
 
 ## typenum 1.20.1
@@ -1226,27 +1059,16 @@ SHA-256: `0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f`
 
 - LICENSE: [notice b40930bbcf80744c](#notice-b40930bbcf80744c)
 
-## unicode-ident 1.0.24
+## unicode-ident 1.0.27
 
 License: `(MIT OR Apache-2.0) AND Unicode-3.0`.
 Authors: David Tolnay <dtolnay@gmail.com>
-Source: <https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate>
-SHA-256: `e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75`
+Source: <https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate>
+SHA-256: `a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563`
 
 - LICENSE-APACHE: [notice 62c7a1e35f564068](#notice-62c7a1e35f564068)
 - LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
 - LICENSE-UNICODE: [notice f7db81051789b729](#notice-f7db81051789b729)
-
-## utf8_iter 1.0.4
-
-License: `Apache-2.0 OR MIT`.
-Authors: Henri Sivonen <hsivonen@hsivonen.fi>
-Source: <https://static.crates.io/crates/utf8_iter/utf8_iter-1.0.4.crate>
-SHA-256: `b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be`
-
-- COPYRIGHT: [notice c30152c94a6d75e0](#notice-c30152c94a6d75e0)
-- LICENSE-APACHE: [notice cfc7749b96f63bd3](#notice-cfc7749b96f63bd3)
-- LICENSE-MIT: [notice 3fa4ca83dcc92378](#notice-3fa4ca83dcc92378)
 
 ## utf8parse 0.2.2
 
@@ -1286,56 +1108,55 @@ SHA-256: `5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64`
 
 - https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE: [notice 71674605ec4c087f](#notice-71674605ec4c087f)
 
-## wasip2 1.0.4+wasi-0.2.12
+## wasm-bindgen 0.2.131
 
-License: `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`.
+License: `MIT OR Apache-2.0`.
+Authors: The wasm-bindgen Developers
+Source: <https://static.crates.io/crates/wasm-bindgen/wasm-bindgen-0.2.131.crate>
+SHA-256: `18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868`
+
+- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
+- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
+
+## wasm-bindgen-macro 0.2.131
+
+License: `MIT OR Apache-2.0`.
+Authors: The wasm-bindgen Developers
+Source: <https://static.crates.io/crates/wasm-bindgen-macro/wasm-bindgen-macro-0.2.131.crate>
+SHA-256: `d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8`
+
+- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
+- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
+
+## wasm-bindgen-macro-support 0.2.131
+
+License: `MIT OR Apache-2.0`.
+Authors: The wasm-bindgen Developers
+Source: <https://static.crates.io/crates/wasm-bindgen-macro-support/wasm-bindgen-macro-support-0.2.131.crate>
+SHA-256: `7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1`
+
+- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
+- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
+
+## wasm-bindgen-shared 0.2.131
+
+License: `MIT OR Apache-2.0`.
+Authors: The wasm-bindgen Developers
+Source: <https://static.crates.io/crates/wasm-bindgen-shared/wasm-bindgen-shared-0.2.131.crate>
+SHA-256: `dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4`
+
+- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
+- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
+
+## windows-link 0.101.0
+
+License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/wasip2/wasip2-1.0.4+wasi-0.2.12.crate>
-SHA-256: `b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487`
+Source: <https://static.crates.io/crates/windows-link/windows-link-0.101.0.crate>
+SHA-256: `f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4`
 
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-Apache-2.0_WITH_LLVM-exception: [notice 268872b9816f90fd](#notice-268872b9816f90fd)
-- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
-
-## wasm-bindgen 0.2.126
-
-License: `MIT OR Apache-2.0`.
-Authors: The wasm-bindgen Developers
-Source: <https://static.crates.io/crates/wasm-bindgen/wasm-bindgen-0.2.126.crate>
-SHA-256: `4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
-
-## wasm-bindgen-macro 0.2.126
-
-License: `MIT OR Apache-2.0`.
-Authors: The wasm-bindgen Developers
-Source: <https://static.crates.io/crates/wasm-bindgen-macro/wasm-bindgen-macro-0.2.126.crate>
-SHA-256: `167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
-
-## wasm-bindgen-macro-support 0.2.126
-
-License: `MIT OR Apache-2.0`.
-Authors: The wasm-bindgen Developers
-Source: <https://static.crates.io/crates/wasm-bindgen-macro-support/wasm-bindgen-macro-support-0.2.126.crate>
-SHA-256: `f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
-
-## wasm-bindgen-shared 0.2.126
-
-License: `MIT OR Apache-2.0`.
-Authors: The wasm-bindgen Developers
-Source: <https://static.crates.io/crates/wasm-bindgen-shared/wasm-bindgen-shared-0.2.126.crate>
-SHA-256: `dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-MIT: [notice 378f5840b258e277](#notice-378f5840b258e277)
+- license-apache-2.0: [notice c16f8dcf1a368b83](#notice-c16f8dcf1a368b83)
+- license-mit: [notice c2cfccb812fe4821](#notice-c2cfccb812fe4821)
 
 ## windows-link 0.2.1
 
@@ -1347,129 +1168,55 @@ SHA-256: `f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5`
 - license-apache-2.0: [notice c16f8dcf1a368b83](#notice-c16f8dcf1a368b83)
 - license-mit: [notice c2cfccb812fe4821](#notice-c2cfccb812fe4821)
 
-## windows-sys 0.61.2
+## windows-sys 0.101.0
 
 License: `MIT OR Apache-2.0`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/windows-sys/windows-sys-0.61.2.crate>
-SHA-256: `ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc`
+Source: <https://static.crates.io/crates/windows-sys/windows-sys-0.101.0.crate>
+SHA-256: `eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c`
 
 - license-apache-2.0: [notice c16f8dcf1a368b83](#notice-c16f8dcf1a368b83)
 - license-mit: [notice c2cfccb812fe4821](#notice-c2cfccb812fe4821)
 
-## winnow 1.0.4
+## winnow 1.0.5
 
 License: `MIT`.
 Authors: See the retained notices below.
-Source: <https://static.crates.io/crates/winnow/winnow-1.0.4.crate>
-SHA-256: `23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81`
+Source: <https://static.crates.io/crates/winnow/winnow-1.0.5.crate>
+SHA-256: `8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef`
 
 - LICENSE-MIT: [notice cb5aedb296c5246d](#notice-cb5aedb296c5246d)
 
-## wit-bindgen 0.57.1
-
-License: `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`.
-Authors: Alex Crichton <alex@alexcrichton.com>
-Source: <https://static.crates.io/crates/wit-bindgen/wit-bindgen-0.57.1.crate>
-SHA-256: `1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e`
-
-- LICENSE-APACHE: [notice a60eea8175145316](#notice-a60eea8175145316)
-- LICENSE-Apache-2.0_WITH_LLVM-exception: [notice 268872b9816f90fd](#notice-268872b9816f90fd)
-- LICENSE-MIT: [notice 23f18e03dc49df91](#notice-23f18e03dc49df91)
-
-## writeable 0.6.3
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/writeable/writeable-0.6.3.crate>
-SHA-256: `1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## yoke 0.8.3
-
-License: `Unicode-3.0`.
-Authors: Manish Goregaokar <manishsmail@gmail.com>
-Source: <https://static.crates.io/crates/yoke/yoke-0.8.3.crate>
-SHA-256: `709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## yoke-derive 0.8.2
-
-License: `Unicode-3.0`.
-Authors: Manish Goregaokar <manishsmail@gmail.com>
-Source: <https://static.crates.io/crates/yoke-derive/yoke-derive-0.8.2.crate>
-SHA-256: `de844c262c8848816172cef550288e7dc6c7b7814b4ee56b3e1553f275f1858e`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## zerocopy 0.8.55
+## zerocopy 0.8.66
 
 License: `BSD-2-Clause OR Apache-2.0 OR MIT`.
-Authors: Joshua Liebow-Feeser <joshlf@google.com>, Jack Wrenn <jswrenn@amazon.com>
-Source: <https://static.crates.io/crates/zerocopy/zerocopy-0.8.55.crate>
-SHA-256: `b5a105cd7b140f6eeec8acff2ea38135d3cab283ada58540f629fe51e46696eb`
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/zerocopy/zerocopy-0.8.66.crate>
+SHA-256: `cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a`
 
 - LICENSE-APACHE: [notice 9d185ac6703c4b04](#notice-9d185ac6703c4b04)
 - LICENSE-BSD: [notice 83c1763356e822ad](#notice-83c1763356e822ad)
 - LICENSE-MIT: [notice 1a2f5c12ddc934d5](#notice-1a2f5c12ddc934d5)
 
-## zerocopy-derive 0.8.55
+## zerocopy-derive 0.8.66
 
 License: `BSD-2-Clause OR Apache-2.0 OR MIT`.
-Authors: Joshua Liebow-Feeser <joshlf@google.com>, Jack Wrenn <jswrenn@amazon.com>
-Source: <https://static.crates.io/crates/zerocopy-derive/zerocopy-derive-0.8.55.crate>
-SHA-256: `0fe976fb70c78cd64cccfe3a6fc142244e8a77b70959b30faf9d0ac37ee228eb`
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/zerocopy-derive/zerocopy-derive-0.8.66.crate>
+SHA-256: `f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94`
 
 - LICENSE-APACHE: [notice 9d185ac6703c4b04](#notice-9d185ac6703c4b04)
 - LICENSE-BSD: [notice 83c1763356e822ad](#notice-83c1763356e822ad)
 - LICENSE-MIT: [notice 1a2f5c12ddc934d5](#notice-1a2f5c12ddc934d5)
 
-## zerofrom 0.1.8
+## zlib-rs 0.6.10
 
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/zerofrom/zerofrom-0.1.8.crate>
-SHA-256: `0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272`
+License: `Zlib`.
+Authors: See the retained notices below.
+Source: <https://static.crates.io/crates/zlib-rs/zlib-rs-0.6.10.crate>
+SHA-256: `7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14`
 
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## zerofrom-derive 0.1.7
-
-License: `Unicode-3.0`.
-Authors: Manish Goregaokar <manishsmail@gmail.com>
-Source: <https://static.crates.io/crates/zerofrom-derive/zerofrom-derive-0.1.7.crate>
-SHA-256: `11532158c46691caf0f2593ea8358fed6bbf68a0315e80aae9bd41fbade684a1`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## zerotrie 0.2.4
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/zerotrie/zerotrie-0.2.4.crate>
-SHA-256: `0f9152d31db0792fa83f70fb2f83148effb5c1f5b8c7686c3459e361d9bc20bf`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## zerovec 0.11.6
-
-License: `Unicode-3.0`.
-Authors: The ICU4X Project Developers
-Source: <https://static.crates.io/crates/zerovec/zerovec-0.11.6.crate>
-SHA-256: `90f911cbc359ab6af17377d242225f4d75119aec87ea711a880987b18cd7b239`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
-
-## zerovec-derive 0.11.3
-
-License: `Unicode-3.0`.
-Authors: Manish Goregaokar <manishsmail@gmail.com>
-Source: <https://static.crates.io/crates/zerovec-derive/zerovec-derive-0.11.3.crate>
-SHA-256: `625dc425cab0dca6dc3c3319506e6593dcb08a9f387ea3b284dbd52a92c40555`
-
-- LICENSE: [notice f367c1b8e1aa2624](#notice-f367c1b8e1aa2624)
+- LICENSE: [notice e72111c52b7d96eb](#notice-e72111c52b7d96eb)
 
 ## zmij 1.0.23
 
@@ -1545,36 +1292,6 @@ DEALINGS IN THE SOFTWARE.
 
 ````text
 Copyright (c) 2018 Tom Kaitchuck
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-````
-
-## Notice 0621878e61f0d0fd
-
-````text
-Copyright (c) 2010 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2350,18 +2067,6 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ````
 
-## Notice 219920e865eee70b
-
-````text
-Copyright 2016 Nika Layzell
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-````
-
 ## Notice 23f18e03dc49df91
 
 ````text
@@ -2390,10 +2095,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-## Notice 268872b9816f90fd
+## Notice 249fdb6694467dd6
 
 ````text
-
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -2574,7 +2278,7 @@ DEALINGS IN THE SOFTWARE.
    APPENDIX: How to apply the Apache License to your work.
 
       To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
+      boilerplate notice, with the fields enclosed by brackets "{}"
       replaced with your own identifying information. (Don't include
       the brackets!)  The text should be enclosed in the appropriate
       comment syntax for the file format. We also recommend that a
@@ -2582,7 +2286,7 @@ DEALINGS IN THE SOFTWARE.
       same "printed page" as the copyright notice for easier
       identification within third-party archives.
 
-   Copyright [yyyy] [name of copyright owner]
+   Copyright Individual contributors
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -2595,60 +2299,38 @@ DEALINGS IN THE SOFTWARE.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+````
 
+## Notice 253cd04c6714889d
 
---- LLVM Exceptions to the Apache 2.0 License ----
+````text
+MIT License
 
-As an exception, if, as a result of your compiling your source code, portions
-of this Software are embedded into an Object form of such source code, you
-may redistribute such embedded portions in such Object form without complying
-with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+Copyright (c) Tokio Contributors
 
-In addition, if you combine or link compiled forms of this Software with
-software that is licensed under the GPLv2 ("Combined Software") and if a
-court of competent jurisdiction determines that the patent provision (Section
-3), the indemnity provision (Section 9) or other Section of the License
-conflicts with the conditions of the GPLv2, you may retroactively and
-prospectively choose to deem waived or otherwise exclude such Section(s) of
-the License, but only in their entirety and only with respect to the Combined
-Software.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ````
 
 ## Notice 27995d58ad5c1145
 
 ````text
 Copyright (c) 2018 Josh Stone
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-````
-
-## Notice 29e9fe5074bd27e0
-
-````text
-Copyright (c) 2018-2025 The rust-random Project Developers
-Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2705,426 +2387,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-## Notice 39712155836e5c10
-
-````text
-MIT License
-
-Copyright (c) 2019 Simon Johnston
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-## Notice 3bb1e548250b3acc
-
-````text
-The author of num-cmp, Kang Seonghoon, disclaims copyright to
-this source code. In place of a legal notice, here is a blessing:
-
-   May you do good and not evil.
-   May you find forgiveness for yourself and forgive others.
-   May you share freely, never taking more than you give.
-
-Alternatively, for jurisdictions where authors cannot disclaim
-their copyright, this source code is distributed under the terms of
-CC0 1.0 Universal license [1] as published by Creative Commons.
-
-In order to allow the maximal compatibility with Rust projects,
-this source code is also dual-licensed under the MIT License [2] and
-Apache 2.0 License [3]. Copyright (c) 2017, Kang Seonghoon.
-
-This dual-licensing is disjunctive with the public domain dedication
-and shall not affect the casual use of this source code. This also
-means that not every contribution to the MIT/Apache-licensed version
-of this source code cannot be ported back to the public domain
-version. The author encourages (but not requires, naturally) that
-any contribution to this source code is also pushed back separately
-to the public domain repository.
-
-This legal notice and blessing is shamelessly adopted from
-the SQLite library.
-
-Nota Bene: [2] and [3] are same as the Rust Project's own license.
-
-
-[1]: <https://creativecommons.org/publicdomain/zero/1.0/>, which is
-     reproduced below:
-
-~~~~
-Creative Commons Legal Code
-
-CC0 1.0 Universal
-
-    CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE
-    LEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN
-    ATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS
-    INFORMATION ON AN "AS-IS" BASIS. CREATIVE COMMONS MAKES NO WARRANTIES
-    REGARDING THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS
-    PROVIDED HEREUNDER, AND DISCLAIMS LIABILITY FOR DAMAGES RESULTING FROM
-    THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED
-    HEREUNDER.
-
-Statement of Purpose
-
-The laws of most jurisdictions throughout the world automatically confer
-exclusive Copyright and Related Rights (defined below) upon the creator
-and subsequent owner(s) (each and all, an "owner") of an original work of
-authorship and/or a database (each, a "Work").
-
-Certain owners wish to permanently relinquish those rights to a Work for
-the purpose of contributing to a commons of creative, cultural and
-scientific works ("Commons") that the public can reliably and without fear
-of later claims of infringement build upon, modify, incorporate in other
-works, reuse and redistribute as freely as possible in any form whatsoever
-and for any purposes, including without limitation commercial purposes.
-These owners may contribute to the Commons to promote the ideal of a free
-culture and the further production of creative, cultural and scientific
-works, or to gain reputation or greater distribution for their Work in
-part through the use and efforts of others.
-
-For these and/or other purposes and motivations, and without any
-expectation of additional consideration or compensation, the person
-associating CC0 with a Work (the "Affirmer"), to the extent that he or she
-is an owner of Copyright and Related Rights in the Work, voluntarily
-elects to apply CC0 to the Work and publicly distribute the Work under its
-terms, with knowledge of his or her Copyright and Related Rights in the
-Work and the meaning and intended legal effect of CC0 on those rights.
-
-1. Copyright and Related Rights. A Work made available under CC0 may be
-protected by copyright and related or neighboring rights ("Copyright and
-Related Rights"). Copyright and Related Rights include, but are not
-limited to, the following:
-
-  i. the right to reproduce, adapt, distribute, perform, display,
-     communicate, and translate a Work;
- ii. moral rights retained by the original author(s) and/or performer(s);
-iii. publicity and privacy rights pertaining to a person's image or
-     likeness depicted in a Work;
- iv. rights protecting against unfair competition in regards to a Work,
-     subject to the limitations in paragraph 4(a), below;
-  v. rights protecting the extraction, dissemination, use and reuse of data
-     in a Work;
- vi. database rights (such as those arising under Directive 96/9/EC of the
-     European Parliament and of the Council of 11 March 1996 on the legal
-     protection of databases, and under any national implementation
-     thereof, including any amended or successor version of such
-     directive); and
-vii. other similar, equivalent or corresponding rights throughout the
-     world based on applicable law or treaty, and any national
-     implementations thereof.
-
-2. Waiver. To the greatest extent permitted by, but not in contravention
-of, applicable law, Affirmer hereby overtly, fully, permanently,
-irrevocably and unconditionally waives, abandons, and surrenders all of
-Affirmer's Copyright and Related Rights and associated claims and causes
-of action, whether now known or unknown (including existing as well as
-future claims and causes of action), in the Work (i) in all territories
-worldwide, (ii) for the maximum duration provided by applicable law or
-treaty (including future time extensions), (iii) in any current or future
-medium and for any number of copies, and (iv) for any purpose whatsoever,
-including without limitation commercial, advertising or promotional
-purposes (the "Waiver"). Affirmer makes the Waiver for the benefit of each
-member of the public at large and to the detriment of Affirmer's heirs and
-successors, fully intending that such Waiver shall not be subject to
-revocation, rescission, cancellation, termination, or any other legal or
-equitable action to disrupt the quiet enjoyment of the Work by the public
-as contemplated by Affirmer's express Statement of Purpose.
-
-3. Public License Fallback. Should any part of the Waiver for any reason
-be judged legally invalid or ineffective under applicable law, then the
-Waiver shall be preserved to the maximum extent permitted taking into
-account Affirmer's express Statement of Purpose. In addition, to the
-extent the Waiver is so judged Affirmer hereby grants to each affected
-person a royalty-free, non transferable, non sublicensable, non exclusive,
-irrevocable and unconditional license to exercise Affirmer's Copyright and
-Related Rights in the Work (i) in all territories worldwide, (ii) for the
-maximum duration provided by applicable law or treaty (including future
-time extensions), (iii) in any current or future medium and for any number
-of copies, and (iv) for any purpose whatsoever, including without
-limitation commercial, advertising or promotional purposes (the
-"License"). The License shall be deemed effective as of the date CC0 was
-applied by Affirmer to the Work. Should any part of the License for any
-reason be judged legally invalid or ineffective under applicable law, such
-partial invalidity or ineffectiveness shall not invalidate the remainder
-of the License, and in such case Affirmer hereby affirms that he or she
-will not (i) exercise any of his or her remaining Copyright and Related
-Rights in the Work or (ii) assert any associated claims and causes of
-action with respect to the Work, in either case contrary to Affirmer's
-express Statement of Purpose.
-
-4. Limitations and Disclaimers.
-
- a. No trademark or patent rights held by Affirmer are waived, abandoned,
-    surrendered, licensed or otherwise affected by this document.
- b. Affirmer offers the Work as-is and makes no representations or
-    warranties of any kind concerning the Work, express, implied,
-    statutory or otherwise, including without limitation warranties of
-    title, merchantability, fitness for a particular purpose, non
-    infringement, or the absence of latent or other defects, accuracy, or
-    the present or absence of errors, whether or not discoverable, all to
-    the greatest extent permissible under applicable law.
- c. Affirmer disclaims responsibility for clearing rights of other persons
-    that may apply to the Work or any use thereof, including without
-    limitation any person's Copyright and Related Rights in the Work.
-    Further, Affirmer disclaims responsibility for obtaining any necessary
-    consents, permissions or other rights required for any use of the
-    Work.
- d. Affirmer understands and acknowledges that Creative Commons is not a
-    party to this document and has no duty or obligation with respect to
-    this CC0 or use of the Work.
-~~~~
-
-
-[2]: <http://opensource.org/licenses/MIT>, which is reproduced below:
-
-~~~~
-The MIT License (MIT)
-
-Copyright (c) 2017, Kang Seonghoon.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-~~~~
-
-
-[3]: <http://www.apache.org/licenses/LICENSE-2.0>, which is reproduced below:
-
-~~~~
-                              Apache License
-                        Version 2.0, January 2004
-                     http://www.apache.org/licenses/
-
-TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-1. Definitions.
-
-   "License" shall mean the terms and conditions for use, reproduction,
-   and distribution as defined by Sections 1 through 9 of this document.
-
-   "Licensor" shall mean the copyright owner or entity authorized by
-   the copyright owner that is granting the License.
-
-   "Legal Entity" shall mean the union of the acting entity and all
-   other entities that control, are controlled by, or are under common
-   control with that entity. For the purposes of this definition,
-   "control" means (i) the power, direct or indirect, to cause the
-   direction or management of such entity, whether by contract or
-   otherwise, or (ii) ownership of fifty percent (50%) or more of the
-   outstanding shares, or (iii) beneficial ownership of such entity.
-
-   "You" (or "Your") shall mean an individual or Legal Entity
-   exercising permissions granted by this License.
-
-   "Source" form shall mean the preferred form for making modifications,
-   including but not limited to software source code, documentation
-   source, and configuration files.
-
-   "Object" form shall mean any form resulting from mechanical
-   transformation or translation of a Source form, including but
-   not limited to compiled object code, generated documentation,
-   and conversions to other media types.
-
-   "Work" shall mean the work of authorship, whether in Source or
-   Object form, made available under the License, as indicated by a
-   copyright notice that is included in or attached to the work
-   (an example is provided in the Appendix below).
-
-   "Derivative Works" shall mean any work, whether in Source or Object
-   form, that is based on (or derived from) the Work and for which the
-   editorial revisions, annotations, elaborations, or other modifications
-   represent, as a whole, an original work of authorship. For the purposes
-   of this License, Derivative Works shall not include works that remain
-   separable from, or merely link (or bind by name) to the interfaces of,
-   the Work and Derivative Works thereof.
-
-   "Contribution" shall mean any work of authorship, including
-   the original version of the Work and any modifications or additions
-   to that Work or Derivative Works thereof, that is intentionally
-   submitted to Licensor for inclusion in the Work by the copyright owner
-   or by an individual or Legal Entity authorized to submit on behalf of
-   the copyright owner. For the purposes of this definition, "submitted"
-   means any form of electronic, verbal, or written communication sent
-   to the Licensor or its representatives, including but not limited to
-   communication on electronic mailing lists, source code control systems,
-   and issue tracking systems that are managed by, or on behalf of, the
-   Licensor for the purpose of discussing and improving the Work, but
-   excluding communication that is conspicuously marked or otherwise
-   designated in writing by the copyright owner as "Not a Contribution."
-
-   "Contributor" shall mean Licensor and any individual or Legal Entity
-   on behalf of whom a Contribution has been received by Licensor and
-   subsequently incorporated within the Work.
-
-2. Grant of Copyright License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   copyright license to reproduce, prepare Derivative Works of,
-   publicly display, publicly perform, sublicense, and distribute the
-   Work and such Derivative Works in Source or Object form.
-
-3. Grant of Patent License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   (except as stated in this section) patent license to make, have made,
-   use, offer to sell, sell, import, and otherwise transfer the Work,
-   where such license applies only to those patent claims licensable
-   by such Contributor that are necessarily infringed by their
-   Contribution(s) alone or by combination of their Contribution(s)
-   with the Work to which such Contribution(s) was submitted. If You
-   institute patent litigation against any entity (including a
-   cross-claim or counterclaim in a lawsuit) alleging that the Work
-   or a Contribution incorporated within the Work constitutes direct
-   or contributory patent infringement, then any patent licenses
-   granted to You under this License for that Work shall terminate
-   as of the date such litigation is filed.
-
-4. Redistribution. You may reproduce and distribute copies of the
-   Work or Derivative Works thereof in any medium, with or without
-   modifications, and in Source or Object form, provided that You
-   meet the following conditions:
-
-   (a) You must give any other recipients of the Work or
-       Derivative Works a copy of this License; and
-
-   (b) You must cause any modified files to carry prominent notices
-       stating that You changed the files; and
-
-   (c) You must retain, in the Source form of any Derivative Works
-       that You distribute, all copyright, patent, trademark, and
-       attribution notices from the Source form of the Work,
-       excluding those notices that do not pertain to any part of
-       the Derivative Works; and
-
-   (d) If the Work includes a "NOTICE" text file as part of its
-       distribution, then any Derivative Works that You distribute must
-       include a readable copy of the attribution notices contained
-       within such NOTICE file, excluding those notices that do not
-       pertain to any part of the Derivative Works, in at least one
-       of the following places: within a NOTICE text file distributed
-       as part of the Derivative Works; within the Source form or
-       documentation, if provided along with the Derivative Works; or,
-       within a display generated by the Derivative Works, if and
-       wherever such third-party notices normally appear. The contents
-       of the NOTICE file are for informational purposes only and
-       do not modify the License. You may add Your own attribution
-       notices within Derivative Works that You distribute, alongside
-       or as an addendum to the NOTICE text from the Work, provided
-       that such additional attribution notices cannot be construed
-       as modifying the License.
-
-   You may add Your own copyright statement to Your modifications and
-   may provide additional or different license terms and conditions
-   for use, reproduction, or distribution of Your modifications, or
-   for any such Derivative Works as a whole, provided Your use,
-   reproduction, and distribution of the Work otherwise complies with
-   the conditions stated in this License.
-
-5. Submission of Contributions. Unless You explicitly state otherwise,
-   any Contribution intentionally submitted for inclusion in the Work
-   by You to the Licensor shall be under the terms and conditions of
-   this License, without any additional terms or conditions.
-   Notwithstanding the above, nothing herein shall supersede or modify
-   the terms of any separate license agreement you may have executed
-   with Licensor regarding such Contributions.
-
-6. Trademarks. This License does not grant permission to use the trade
-   names, trademarks, service marks, or product names of the Licensor,
-   except as required for reasonable and customary use in describing the
-   origin of the Work and reproducing the content of the NOTICE file.
-
-7. Disclaimer of Warranty. Unless required by applicable law or
-   agreed to in writing, Licensor provides the Work (and each
-   Contributor provides its Contributions) on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-   implied, including, without limitation, any warranties or conditions
-   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-   PARTICULAR PURPOSE. You are solely responsible for determining the
-   appropriateness of using or redistributing the Work and assume any
-   risks associated with Your exercise of permissions under this License.
-
-8. Limitation of Liability. In no event and under no legal theory,
-   whether in tort (including negligence), contract, or otherwise,
-   unless required by applicable law (such as deliberate and grossly
-   negligent acts) or agreed to in writing, shall any Contributor be
-   liable to You for damages, including any direct, indirect, special,
-   incidental, or consequential damages of any character arising as a
-   result of this License or out of the use or inability to use the
-   Work (including but not limited to damages for loss of goodwill,
-   work stoppage, computer failure or malfunction, or any and all
-   other commercial damages or losses), even if such Contributor
-   has been advised of the possibility of such damages.
-
-9. Accepting Warranty or Additional Liability. While redistributing
-   the Work or Derivative Works thereof, You may choose to offer,
-   and charge a fee for, acceptance of support, warranty, indemnity,
-   or other liability obligations and/or rights consistent with this
-   License. However, in accepting such obligations, You may act only
-   on Your own behalf and on Your sole responsibility, not on behalf
-   of any other Contributor, and only if You agree to indemnify,
-   defend, and hold each Contributor harmless for any liability
-   incurred by, or claims asserted against, such Contributor by reason
-   of your accepting any such warranty or additional liability.
-
-END OF TERMS AND CONDITIONS
-
-APPENDIX: How to apply the Apache License to your work.
-
-   To apply the Apache License to your work, attach the following
-   boilerplate notice, with the fields enclosed by brackets "[]"
-   replaced with your own identifying information. (Don't include
-   the brackets!)  The text should be enclosed in the appropriate
-   comment syntax for the file format. We also recommend that a
-   file or class name and description of purpose be included on the
-   same "printed page" as the copyright notice for easier
-   identification within third-party archives.
-
-Copyright [yyyy] [name of copyright owner]
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-~~~~
-````
-
 ## Notice 3bc70e239e912727
 
 ````text
@@ -3149,36 +2411,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-````
-
-## Notice 3fa4ca83dcc92378
-
-````text
-Copyright Mozilla Foundation
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ````
 
 ## Notice 4108245a1f2df9d4
@@ -3443,10 +2675,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-## Notice 5e05b024f653a5ce
+## Notice 523a42c25d245dde
 
 ````text
-Copyright (c) 2017 Robert Grosse
+Copyright (c) 2018-2026 The rust-random Project Developers
+Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4547,36 +3780,6 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-````
-
-## Notice 8b43ce8accd61e9d
-
-````text
-Copyright (c) The rust-url developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ````
 
 ## Notice 8bce3b45e49ecd14
@@ -5843,36 +5046,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-## Notice ae9baa7beea91027
-
-````text
-Copyright (c) 2020-2025 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-````
-
 ## Notice af59cea35d7f5e27
 
 ````text
@@ -6654,53 +5827,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     SOFTWARE
 ````
 
-## Notice c30152c94a6d75e0
-
-````text
-Copyright Mozilla Foundation
-
-Licensed under the Apache License (Version 2.0), or the MIT license,
-(the "Licenses") at your option. You may not use this file except in
-compliance with one of the Licenses. You may obtain copies of the
-Licenses at:
-
-   https://www.apache.org/licenses/LICENSE-2.0
-   https://opensource.org/licenses/MIT
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the Licenses is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the Licenses for the specific language governing permissions and
-limitations under the Licenses.
-
---
-
-Test code is dedicated to the Public Domain when so designated (see
-the individual files for PD/CC0-dedicated sections).
-
---
-
-The implementation for Utf8CharIndices was adapted from the
-CharIndices implementation of the Rust standard library at revision
-ab32548539ec38a939c1b58599249f3b54130026
-(https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/library/core/src/str/iter.rs).
-
-Excerpt from https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/COPYRIGHT ,
-which refers to
-https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-APACHE
-and
-https://github.com/rust-lang/rust/blob/ab32548539ec38a939c1b58599249f3b54130026/LICENSE-MIT
-:
-
-For full authorship information, see the version control history or
-https://thanks.rust-lang.org
-
-Except as otherwise noted (below and/or in individual files), Rust is
-licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-````
-
 ## Notice c6596eb7be8581c1
 
 ````text
@@ -6907,93 +6033,9 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
    limitations under the License.
 ````
 
-## Notice c77a4cf9da729987
+## Notice c71d239df91726fc
 
 ````text
-MIT License
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-````
-
-## Notice c9a75f18b9ab2927
-
-````text
-Copyright (c) 2016 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-````
-
-## Notice cb5aedb296c5246d
-
-````text
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-````
-
-## Notice cfc7749b96f63bd3
-
-````text
-
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -7197,6 +6239,172 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    limitations under the License.
 ````
 
+## Notice c77a4cf9da729987
+
+````text
+MIT License
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+## Notice c9a75f18b9ab2927
+
+````text
+Copyright (c) 2016 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+## Notice cb5aedb296c5246d
+
+````text
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+````
+
+## Notice cfb1806058da8317
+
+````text
+LICENSE:
+        This project is triple-licensed under the MIT License, the Apache
+        License, Version 2.0, and the GNU Lesser General Public License,
+        Version 2.1+.
+
+AUTHORS-MIT:
+        Permission is hereby granted, free of charge, to any person obtaining a
+        copy of this software and associated documentation files (the
+        "Software"), to deal in the Software without restriction, including
+        without limitation the rights to use, copy, modify, merge, publish,
+        distribute, sublicense, and/or sell copies of the Software, and to
+        permit persons to whom the Software is furnished to do so, subject to
+        the following conditions:
+
+        The above copyright notice and this permission notice shall be included
+        in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+        OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+        IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+        CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+        TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+        SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+AUTHORS-ASL:
+        Licensed under the Apache License, Version 2.0 (the "License");
+        you may not use this file except in compliance with the License.
+        You may obtain a copy of the License at
+
+                http://www.apache.org/licenses/LICENSE-2.0
+
+        Unless required by applicable law or agreed to in writing, software
+        distributed under the License is distributed on an "AS IS" BASIS,
+        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+        See the License for the specific language governing permissions and
+        limitations under the License.
+
+AUTHORS-LGPL:
+        This program is free software; you can redistribute it and/or modify it
+        under the terms of the GNU Lesser General Public License as published
+        by the Free Software Foundation; either version 2.1 of the License, or
+        (at your option) any later version.
+
+        This program is distributed in the hope that it will be useful, but
+        WITHOUT ANY WARRANTY; without even the implied warranty of
+        MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+        Lesser General Public License for more details.
+
+        You should have received a copy of the GNU Lesser General Public License
+        along with this program; If not, see <http://www.gnu.org/licenses/>.
+
+COPYRIGHT: (ordered alphabetically)
+        Copyright (C) 2017-2023 Red Hat, Inc.
+        Copyright (C) 2019-2023 Microsoft Corporation
+        Copyright (C) 2022-2023 David Rheinsberg
+
+AUTHORS: (ordered alphabetically)
+        Alan Egerton <eggyal@gmail.com>
+        Alex James <theracermaster@gmail.com>
+        Ayush Singh <ayushsingh1325@gmail.com>
+        Boris-Chengbiao Zhou <bobo1239@web.de>
+        Bret Barkelew <bret@corthon.com>
+        Chris Fernald <chfernal@microsoft.com>
+        Christopher Zurcher <christopher.zurcher@microsoft.com>
+        David Rheinsberg <david@readahead.eu>
+        Dmitry Mostovenko <trueberserker@gmail.com>
+        Enric Balletbo i Serra <eballetb@redhat.com>
+        Hiroki Tokunaga <tokusan441@gmail.com>
+        Joe Richey <joerichey@google.com>
+        John Schock <joschock@microsoft.com>
+        Kat Perez <katperez@microsoft.com>
+        Michael Kubacki <michael.kubacki@microsoft.com>
+        Oliver Smith-Denny <osde@microsoft.com>
+        Richard Wiedenhöft <richard@wiedenhoeft.xyz>
+        Rob Bradford <robert.bradford@intel.com>, <rbradford@rivosinc.com>
+        Tom Gundersen <teg@jklm.no>
+        Trevor Gross <tmgross@umich.edu>
+````
+
 ## Notice d2e7ec5355c96eea
 
 ````text
@@ -7240,6 +6448,30 @@ Raph Levien
 Robin Stocker
 Keith Hall
 Jon Perry
+````
+
+## Notice d7750dc93743ed53
+
+````text
+Copyright 2025 Simon Johnston <johnstonskj@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ````
 
 ## Notice db11fec9946737df
@@ -7344,6 +6576,30 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
+## Notice e72111c52b7d96eb
+
+````text
+(C) 2024 Trifecta Tech Foundation 
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+````
+
 ## Notice eaf40297c75da471
 
 ````text
@@ -7429,57 +6685,6 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-````
-
-## Notice f367c1b8e1aa2624
-
-````text
-UNICODE LICENSE V3
-
-COPYRIGHT AND PERMISSION NOTICE
-
-Copyright © 2020-2024 Unicode, Inc.
-
-NOTICE TO USER: Carefully read the following legal agreement. BY
-DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
-SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
-TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
-DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of data files and any associated documentation (the "Data Files") or
-software and any associated documentation (the "Software") to deal in the
-Data Files or Software without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, and/or sell
-copies of the Data Files or Software, and to permit persons to whom the
-Data Files or Software are furnished to do so, provided that either (a)
-this copyright and permission notice appear with all copies of the Data
-Files or Software, or (b) this copyright and permission notice appear in
-associated Documentation.
-
-THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
-KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
-THIRD PARTY RIGHTS.
-
-IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
-BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
-OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
-WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
-ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
-FILES OR SOFTWARE.
-
-Except as contained in this notice, the name of a copyright holder shall
-not be used in advertising or otherwise to promote the sale, use or other
-dealings in these Data Files or Software without prior written
-authorization of the copyright holder.
-
-SPDX-License-Identifier: Unicode-3.0
-
-—
-
-Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
-ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ````
 
 ## Notice f51ac2c59a222f74
@@ -7639,83 +6844,4 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-````
-
-## Notice ff92bed461f50338
-
-````text
-LICENSE:
-        This project is triple-licensed under the MIT License, the Apache
-        License, Version 2.0, and the GNU Lesser General Public License,
-        Version 2.1+.
-
-AUTHORS-MIT:
-        Permission is hereby granted, free of charge, to any person obtaining a
-        copy of this software and associated documentation files (the
-        "Software"), to deal in the Software without restriction, including
-        without limitation the rights to use, copy, modify, merge, publish,
-        distribute, sublicense, and/or sell copies of the Software, and to
-        permit persons to whom the Software is furnished to do so, subject to
-        the following conditions:
-
-        The above copyright notice and this permission notice shall be included
-        in all copies or substantial portions of the Software.
-
-        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-        OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-        IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-        CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-        TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-        SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-AUTHORS-ASL:
-        Licensed under the Apache License, Version 2.0 (the "License");
-        you may not use this file except in compliance with the License.
-        You may obtain a copy of the License at
-
-                http://www.apache.org/licenses/LICENSE-2.0
-
-        Unless required by applicable law or agreed to in writing, software
-        distributed under the License is distributed on an "AS IS" BASIS,
-        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-        See the License for the specific language governing permissions and
-        limitations under the License.
-
-AUTHORS-LGPL:
-        This program is free software; you can redistribute it and/or modify it
-        under the terms of the GNU Lesser General Public License as published
-        by the Free Software Foundation; either version 2.1 of the License, or
-        (at your option) any later version.
-
-        This program is distributed in the hope that it will be useful, but
-        WITHOUT ANY WARRANTY; without even the implied warranty of
-        MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
-        Lesser General Public License for more details.
-
-        You should have received a copy of the GNU Lesser General Public License
-        along with this program; If not, see <http://www.gnu.org/licenses/>.
-
-COPYRIGHT: (ordered alphabetically)
-        Copyright (C) 2017-2023 Red Hat, Inc.
-        Copyright (C) 2019-2023 Microsoft Corporation
-        Copyright (C) 2022-2023 David Rheinsberg
-
-AUTHORS: (ordered alphabetically)
-        Alex James <theracermaster@gmail.com>
-        Ayush Singh <ayushsingh1325@gmail.com>
-        Boris-Chengbiao Zhou <bobo1239@web.de>
-        Bret Barkelew <bret@corthon.com>
-        Christopher Zurcher <christopher.zurcher@microsoft.com>
-        David Rheinsberg <david@readahead.eu>
-        Dmitry Mostovenko <trueberserker@gmail.com>
-        Hiroki Tokunaga <tokusan441@gmail.com>
-        Joe Richey <joerichey@google.com>
-        John Schock <joschock@microsoft.com>
-        Michael Kubacki <michael.kubacki@microsoft.com>
-        Oliver Smith-Denny <osde@microsoft.com>
-        Richard Wiedenhöft <richard@wiedenhoeft.xyz>
-        Rob Bradford <robert.bradford@intel.com>, <rbradford@rivosinc.com>
-        Tom Gundersen <teg@jklm.no>
-        Trevor Gross <tmgross@umich.edu>
 ````

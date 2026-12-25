@@ -8,6 +8,7 @@
 pub mod abi;
 pub mod access;
 pub mod callgraph;
+mod code_view;
 pub mod constants;
 pub mod control_flow;
 pub mod data;

@@ -1160,7 +1160,7 @@
     "config_sha256": "f07b378e5bb70be4c720e06fd94981a9d8a914d327c4d31d196b543822db0480",
     "library": null,
     "tool": "amiga-re-cli",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "schema": "amiga-re.semantic-report",
   "selection": {

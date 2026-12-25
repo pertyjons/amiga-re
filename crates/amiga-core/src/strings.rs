@@ -89,11 +89,11 @@ pub fn latin1(bytes: &[u8]) -> String {
 /// Like [`latin1`] but stops at the first NUL byte (a C-style string).
 #[must_use]
 pub fn latin1_cstr(bytes: &[u8]) -> String {
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    latin1(&bytes[..end])
+    latin1(
+        bytes
+            .split_once(|byte| *byte == 0)
+            .map_or(bytes, |(text, _)| text),
+    )
 }
 
 #[cfg(test)]

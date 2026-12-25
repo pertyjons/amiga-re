@@ -87,8 +87,8 @@ file from the published archive. The missing texts are retained in
 revisions come from the corresponding crate's `.cargo_vcs_info.json`:
 
 - `m68000 0.2.3`: `cd4e0b1e02e811660b6ce1876d040f7f79682014`, MPL-2.0.
-- `jsonschema-regex` / `jsonschema-value 0.49.1`:
-  `e157402705596c6335261f79d54d4c79221a20d6`, MIT.
+- `jsonschema-graph` / `jsonschema-regex` / `jsonschema-value 0.67.0`:
+  `fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b`, MIT.
 - `uuid-simd` / `vsimd 0.8.0`:
   `d74c030d9dc4f3cae02146d1f497ff62726ef09a`, MIT.
 

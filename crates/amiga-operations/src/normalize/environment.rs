@@ -1749,114 +1749,6 @@ pub(super) fn boot_trace_export(
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Sandbox-run arguments carrying `watch`, for the shapes that reject.
-    fn run_watching(watch: Vec<crate::request::WatchRange>) -> crate::request::SandboxRunArguments {
-        let mut run = crate::request::SandboxRunArguments::new("sample.bin");
-        run.watch = watch;
-        run
-    }
-
-    fn refusal_path(document: OperationRequestDocument) -> String {
-        let refused = normalize(&RequestEnvelope::read(document), OperationLimits::default())
-            .expect_err("the argument is refused");
-        assert_eq!(refused[0].code, DiagnosticCode::RequestArgumentOutOfRange);
-        refused[0]
-            .json_path
-            .clone()
-            .expect("a refused argument names the field it came from")
-    }
-
-    /// `env.sandbox.call` reports a shared run argument at the **top level**,
-    /// because that is where the caller wrote it.
-    ///
-    /// `SandboxCallArguments::run` is `#[serde(flatten)]`, so the nesting is a
-    /// fact about the Rust type and not about the request document: on the wire
-    /// there is no `run` object at all, and the bundled request schema has no
-    /// `run` key. A diagnostic naming `$.request.arguments.run.watch[0].length`
-    /// would point at a field the request cannot have — and the whole reason
-    /// these paths are structured is that a consumer reads them instead of
-    /// parsing the message. This is pinned because it was once "fixed" the
-    /// other way round.
-    #[test]
-    fn a_flattened_run_argument_is_reported_where_the_caller_wrote_it() {
-        let zero_length = vec![crate::request::WatchRange {
-            start: 0x1000,
-            length: 0,
-            access: crate::request::WatchAccess::default(),
-        }];
-        let too_many: Vec<_> = (0..=MAXIMUM_WATCHPOINTS)
-            .map(|index| crate::request::WatchRange {
-                start: 0x1000 + index as u32 * 4,
-                length: 4,
-                access: crate::request::WatchAccess::default(),
-            })
-            .collect();
-
-        for (watch, expected) in [
-            (zero_length, "$.request.arguments.watch[0].length"),
-            (too_many, "$.request.arguments.watch"),
-        ] {
-            // The two operations agree, because their requests have the same
-            // shape at the point the argument was written.
-            assert_eq!(
-                refusal_path(OperationRequestDocument::EnvSandboxCall(
-                    crate::request::SandboxCallArguments::new(run_watching(watch.clone()))
-                )),
-                expected
-            );
-            assert_eq!(
-                refusal_path(OperationRequestDocument::EnvSandboxRun(run_watching(watch))),
-                expected
-            );
-        }
-
-        // The same for the other arguments the two share.
-        let mut odd_entry = run_watching(Vec::new());
-        odd_entry.entry_offset = Some(3);
-        assert_eq!(
-            refusal_path(OperationRequestDocument::EnvSandboxCall(
-                crate::request::SandboxCallArguments::new(odd_entry)
-            )),
-            "$.request.arguments.entry_offset"
-        );
-
-        let mut no_steps = run_watching(Vec::new());
-        no_steps.maximum_steps = Some(0);
-        assert_eq!(
-            refusal_path(OperationRequestDocument::EnvSandboxCall(
-                crate::request::SandboxCallArguments::new(no_steps)
-            )),
-            "$.request.arguments.maximum_steps"
-        );
-    }
-
-    /// The request schema is the authority on that shape, so it is asserted
-    /// rather than described: if `run` ever stops being flattened, this fails
-    /// alongside the paths above rather than leaving them quietly wrong.
-    #[test]
-    fn the_call_request_schema_states_its_run_arguments_at_the_top_level() {
-        let schema: serde_json::Value = serde_json::from_str(include_str!(
-            "../../schemas/v1/operations/env.sandbox.call.request.schema.json"
-        ))
-        .expect("the bundled schema is valid JSON");
-        let arguments = &schema["properties"]["arguments"]["properties"];
-        assert!(
-            arguments.get("run").is_none(),
-            "the call request has no `run` object"
-        );
-        for field in ["source", "watch", "entry_offset", "maximum_steps"] {
-            assert!(
-                arguments.get(field).is_some(),
-                "{field} is stated at the top level"
-            );
-        }
-    }
-}
-
 /// Pixels a reconstructed frame may hold when the request names no cap.
 ///
 /// A PAL overscan display is 368x290; four times that covers anything an OCS
@@ -2151,5 +2043,113 @@ fn parse_location(name: &str) -> Result<amiga_disasm::Location, Vec<Diagnostic>>
         Some(b'd') if index < 8 => Ok(amiga_disasm::Location::Data(index)),
         Some(b'a') if index < 8 => Ok(amiga_disasm::Location::Address(index)),
         _ => Err(refuse()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sandbox-run arguments carrying `watch`, for the shapes that reject.
+    fn run_watching(watch: Vec<crate::request::WatchRange>) -> crate::request::SandboxRunArguments {
+        let mut run = crate::request::SandboxRunArguments::new("sample.bin");
+        run.watch = watch;
+        run
+    }
+
+    fn refusal_path(document: OperationRequestDocument) -> String {
+        let refused = normalize(&RequestEnvelope::read(document), OperationLimits::default())
+            .expect_err("the argument is refused");
+        assert_eq!(refused[0].code, DiagnosticCode::RequestArgumentOutOfRange);
+        refused[0]
+            .json_path
+            .clone()
+            .expect("a refused argument names the field it came from")
+    }
+
+    /// `env.sandbox.call` reports a shared run argument at the **top level**,
+    /// because that is where the caller wrote it.
+    ///
+    /// `SandboxCallArguments::run` is `#[serde(flatten)]`, so the nesting is a
+    /// fact about the Rust type and not about the request document: on the wire
+    /// there is no `run` object at all, and the bundled request schema has no
+    /// `run` key. A diagnostic naming `$.request.arguments.run.watch[0].length`
+    /// would point at a field the request cannot have — and the whole reason
+    /// these paths are structured is that a consumer reads them instead of
+    /// parsing the message. This is pinned because it was once "fixed" the
+    /// other way round.
+    #[test]
+    fn a_flattened_run_argument_is_reported_where_the_caller_wrote_it() {
+        let zero_length = vec![crate::request::WatchRange {
+            start: 0x1000,
+            length: 0,
+            access: crate::request::WatchAccess::default(),
+        }];
+        let too_many: Vec<_> = (0..=MAXIMUM_WATCHPOINTS)
+            .map(|index| crate::request::WatchRange {
+                start: 0x1000 + index as u32 * 4,
+                length: 4,
+                access: crate::request::WatchAccess::default(),
+            })
+            .collect();
+
+        for (watch, expected) in [
+            (zero_length, "$.request.arguments.watch[0].length"),
+            (too_many, "$.request.arguments.watch"),
+        ] {
+            // The two operations agree, because their requests have the same
+            // shape at the point the argument was written.
+            assert_eq!(
+                refusal_path(OperationRequestDocument::EnvSandboxCall(
+                    crate::request::SandboxCallArguments::new(run_watching(watch.clone()))
+                )),
+                expected
+            );
+            assert_eq!(
+                refusal_path(OperationRequestDocument::EnvSandboxRun(run_watching(watch))),
+                expected
+            );
+        }
+
+        // The same for the other arguments the two share.
+        let mut odd_entry = run_watching(Vec::new());
+        odd_entry.entry_offset = Some(3);
+        assert_eq!(
+            refusal_path(OperationRequestDocument::EnvSandboxCall(
+                crate::request::SandboxCallArguments::new(odd_entry)
+            )),
+            "$.request.arguments.entry_offset"
+        );
+
+        let mut no_steps = run_watching(Vec::new());
+        no_steps.maximum_steps = Some(0);
+        assert_eq!(
+            refusal_path(OperationRequestDocument::EnvSandboxCall(
+                crate::request::SandboxCallArguments::new(no_steps)
+            )),
+            "$.request.arguments.maximum_steps"
+        );
+    }
+
+    /// The request schema is the authority on that shape, so it is asserted
+    /// rather than described: if `run` ever stops being flattened, this fails
+    /// alongside the paths above rather than leaving them quietly wrong.
+    #[test]
+    fn the_call_request_schema_states_its_run_arguments_at_the_top_level() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../schemas/v1/operations/env.sandbox.call.request.schema.json"
+        ))
+        .expect("the bundled schema is valid JSON");
+        let arguments = &schema["properties"]["arguments"]["properties"];
+        assert!(
+            arguments.get("run").is_none(),
+            "the call request has no `run` object"
+        );
+        for field in ["source", "watch", "entry_offset", "maximum_steps"] {
+            assert!(
+                arguments.get(field).is_some(),
+                "{field} is stated at the top level"
+            );
+        }
     }
 }

@@ -258,9 +258,7 @@ fn optional<F>(reference: &Option<String>, resolve: F) -> Result<Value, RecipeEr
 where
     F: FnOnce(&str) -> Result<Value, RecipeError>,
 {
-    reference
-        .as_deref()
-        .map_or_else(|| Ok(Value::Null), resolve)
+    reference.as_deref().map_or(Ok(Value::Null), resolve)
 }
 
 fn export_key(profile: &ExportProfile) -> Value {

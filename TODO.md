@@ -15,10 +15,16 @@ reason, location, implementation guidance, and verification.
 - **Where:** Add a frontend under `tools/` depending on `amiga-operations` and the public `pert-ui` facade; keep UI and platform dependencies out of the domain crates and the existing CLI.
 - **How:** Start with a synthetic-file survey and ADF listing in a split view, showing warnings and source checksums; run operations on a worker, deliver bounded progress and final results to the UI thread, and use the host-supplied file browser listings. Then add one decoded-image preview and a prepare/review/commit export flow that displays and approves the exact write-plan digest. Verify headless with synthetic media and test a native session on each intended platform before claiming support.
 
-## Control Flow & Disassembly
+## Testing & CI
 
-### Avoid full-image copies when decoding near the end of an image
-- **Purpose:** Keep the cost of decoding one instruction proportional to its encoding size, including near EOF.
-- **Why:** `control_flow::decode` clones the entire input into a padded buffer whenever fewer than ten bytes remain. Traversals with shared owners and data-table target validation can repeat this allocation for the same final instructions, making a tiny decoding operation expensive on large images.
-- **Where:** `crates/amiga-disasm/src/control_flow.rs` (`decode`) and `crates/amiga-disasm/src/control_flow/jump_tables.rs` (target validation).
-- **How:** Supply a bounded padded memory view or a small tail buffer that preserves the original PC used by the decoder. Keep the final encoded-range check so truncated instructions are still refused, retain MOVEC handling, and add synthetic tests for complete and truncated instructions at EOF, PC-relative operands, and repeated tail targets. Verify with an allocation measurement or benchmark that tail decoding no longer allocates in proportion to the whole image size.
+### Fuzz the parsers and decompressors that take untrusted media
+- **Purpose:** Check that arbitrary input yields a result, warning, or typed error, never a panic, hang, or unbounded allocation.
+- **Why:** Malformed-input coverage consists of hand-written cases, so it only reaches the corruption somebody thought of. No crate uses property testing or fuzzing, although reading damaged media is a core use of the toolkit.
+- **Where:** The public parsing and decoding entry points of `amiga-adf`, `amiga-hunk`, `amiga-lha`, `amiga-compress`, and `amiga-iff`, then control-flow analysis in `amiga-disasm`.
+- **How:** Start with bounded property tests that mutate the existing synthetic fixtures, so they run in the ordinary test gate on stable Rust. Consider coverage-guided `cargo-fuzz` targets outside the workspace gate, since they need a nightly toolchain. Bound input and output sizes, never seed from private media, and add every failure found as a minimized synthetic regression test.
+
+### Check third-party notices in CI
+- **Purpose:** Catch a dependency update that leaves the license notices stale.
+- **Why:** `third_party_notices.py --check` runs only during manual release preparation. An earlier `jsonschema` update left its license evidence at 0.49.1, so the script failed unnoticed.
+- **Where:** `.github/workflows/ci.yml` (`quality` job) and `scripts/third_party_notices.py`.
+- **How:** Run `cargo fetch --locked` followed by `python3 scripts/third_party_notices.py --check` in CI. Verify that a changed `Cargo.lock` without regenerated notices fails.

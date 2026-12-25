@@ -414,7 +414,9 @@ impl<'a> Image<'a> {
     /// that says the recovery is complete.
     fn read_file_ffs(&self, entry: &Entry) -> Result<Vec<u8>, Error> {
         let declared = entry.size.get() as usize;
-        let mut result = Vec::with_capacity(declared);
+        // No block is read twice, so a file cannot outgrow the image. The
+        // declared size is unverified and must not decide the reservation.
+        let mut result = Vec::with_capacity(declared.min(self.bytes.len()));
         let mut seen_data = HashSet::new();
         let mut seen_headers = HashSet::new();
         let mut current_header = entry.header_block.get();
@@ -509,7 +511,8 @@ impl<'a> Image<'a> {
 
     /// Recover an OFS file by following its chain of self-describing data blocks.
     fn read_file_ofs(&self, entry: &Entry) -> Result<Vec<u8>, Error> {
-        let mut result = Vec::with_capacity(entry.size.get() as usize);
+        // Bounded by the image, as in `read_file_ffs`.
+        let mut result = Vec::with_capacity((entry.size.get() as usize).min(self.bytes.len()));
         let mut current = entry.first_data;
         let mut seen = HashSet::new();
         let mut expected_sequence = 1_u32;
@@ -717,9 +720,13 @@ fn valid_checksum(bytes: &[u8]) -> bool {
         == 0
 }
 
+/// Whether the image starts with a whole boot block whose checksum is valid.
 fn valid_boot_checksum(bytes: &[u8]) -> bool {
+    let Some(boot) = bytes.get(..Bootblock::SIZE) else {
+        return false;
+    };
     let mut sum = 0_u32;
-    for chunk in bytes[..BLOCK_SIZE * 2].as_chunks::<4>().0.iter() {
+    for chunk in boot.as_chunks::<4>().0.iter() {
         let value = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let (next, carry) = sum.overflowing_add(value);
         sum = next.wrapping_add(u32::from(carry));
@@ -898,6 +905,53 @@ mod tests {
             .read_file(entry)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(recovered, payload);
+    }
+
+    #[test]
+    fn an_image_too_short_for_a_boot_block_opens_with_a_warning() {
+        let mut root = vec![0_u8; BLOCK_SIZE];
+        write_u32(&mut root, 0, TYPE_HEADER as u32);
+        write_name(&mut root, "DISK");
+        write_u32(&mut root, 508, ST_ROOT as u32);
+        seal_checksum(&mut root);
+
+        let image = Image::open(&root).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(image.volume_name(), "DISK");
+        assert!(image.entries().is_empty());
+        assert!(
+            image
+                .warnings()
+                .iter()
+                .any(|warning| warning.kind == WarningKind::BootBlockChecksumInvalid)
+        );
+    }
+
+    /// Declare the largest possible size for the single file in `bytes`.
+    fn assert_an_oversized_file_is_refused(mut bytes: Vec<u8>, filesystem: FileSystem) {
+        let header = &mut bytes[2 * BLOCK_SIZE..3 * BLOCK_SIZE];
+        write_u32(header, 324, u32::MAX);
+        seal_checksum(header);
+
+        let image = Image::open(&bytes).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(image.filesystem(), filesystem);
+        assert!(matches!(
+            image.read_file(&image.entries()[0]),
+            Err(Error::FileSizeMismatch {
+                expected: u32::MAX,
+                actual: 4 | BLOCK_SIZE,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn an_oversized_ofs_file_is_refused_without_reserving_its_declared_size() {
+        assert_an_oversized_file_is_refused(synthetic_image(b"data"), FileSystem::Ofs);
+    }
+
+    #[test]
+    fn an_oversized_ffs_file_is_refused_without_reserving_its_declared_size() {
+        assert_an_oversized_file_is_refused(synthetic_ffs_image(b"data", 16), FileSystem::Ffs);
     }
 
     #[test]

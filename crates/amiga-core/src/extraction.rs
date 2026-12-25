@@ -120,7 +120,7 @@ fn io(operation: &'static str, path: &Path, source: std::io::Error) -> Extractio
 /// Returns [`ExtractionError::Invalid`] for an empty name or any unsafe path
 /// component.
 pub fn safe_archive_path(name: &str) -> Result<PathBuf> {
-    let relative = name.strip_suffix('/').unwrap_or(name);
+    let relative = name.trim_suffix('/');
     if relative.is_empty() {
         return Err(invalid("empty archive entry name"));
     }

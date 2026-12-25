@@ -12,6 +12,7 @@ use m68000::instruction::Instruction;
 use m68000::memory_access::MemoryAccess;
 use thiserror::Error;
 
+use crate::code_view::CodeView;
 use crate::control_flow::ControlFlowAnalysis;
 
 /// A failure while producing a listing.
@@ -168,27 +169,13 @@ pub fn sweep(code: &[u8], start: u32, end: u32) -> Result<Vec<SweptInstruction>,
     // `ORI.B`, which reads an immediate. Sweeping such a hunk took the process
     // down with a stack trace out of a dependency.
     //
-    // Padding is the same answer `control_flow::decode` already gives for the
-    // same reason, and it fabricates nothing: the bounds below are unchanged, so
-    // an instruction that really does extend past `end` is still reported as
-    // [`DisasmError::RunsPastEnd`] rather than completed out of the padding.
-    let padded;
-    // The longest an instruction can be: opcode plus two long extensions.
-    const EXTENSION_HEADROOM: usize = 10;
-    let headroom = end_usize.saturating_add(EXTENSION_HEADROOM);
+    // `CodeView` reads as zero past the end, the same answer
+    // `control_flow::decode` gives for the same reason, and it fabricates
+    // nothing: the bounds below are unchanged, so an instruction that really does
+    // extend past `end` is still reported as [`DisasmError::RunsPastEnd`] rather
+    // than completed out of the padding.
     let mut swept = Vec::new();
-    // `iter_u16` borrows its receiver mutably for the iterator's lifetime, so it
-    // reads through a separate binding while `code` stays available for slicing.
-    let mut memory = if code.len() >= headroom {
-        code
-    } else {
-        padded = {
-            let mut bytes = code.to_vec();
-            bytes.resize(headroom, 0);
-            bytes
-        };
-        padded.as_slice()
-    };
+    let mut memory = CodeView(code);
     let mut words = memory.iter_u16(start);
     while words.next_addr < end {
         let address = words.next_addr;

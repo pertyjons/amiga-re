@@ -164,6 +164,9 @@ fn rewrite(input: &[u8]) -> Result<Vec<u8>, OnefileError> {
     }
 
     let table_len = usize::try_from(table_size).map_err(|_| OnefileError::SizeOverflow)?;
+    // The declared count is unverified, so the table must be present before
+    // anything is reserved for it.
+    reader.peek(table_len.checked_mul(4).ok_or(OnefileError::SizeOverflow)?)?;
     let mut allocations = Vec::with_capacity(table_len);
     for _ in 0..table_len {
         let allocation = copy_u32(&mut reader, &mut output)?;
@@ -360,6 +363,15 @@ mod tests {
         push_u32(&mut expected, 0);
         push_u32(&mut expected, HUNK_END);
         expected
+    }
+
+    #[test]
+    fn a_hunk_table_longer_than_the_input_is_refused_without_reserving_it() {
+        let mut input = Vec::new();
+        for value in [HUNK_HEADER, 0, u32::MAX, 0, u32::MAX - 1] {
+            push_u32(&mut input, value);
+        }
+        assert!(matches!(normalize(&input), Err(OnefileError::Reader(_))));
     }
 
     #[test]

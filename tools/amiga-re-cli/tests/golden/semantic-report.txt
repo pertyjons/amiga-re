@@ -12,7 +12,7 @@
 ; Call arguments (this report): 0/2 resolved (0.0%); 0 symbolic; 2 refused by the walk
 ; Unresolved because: unresolved_flow 2
 ; Hardware accesses (this report): 2 named, 0 unknown; external flow: 0; unresolved flow: 1
-; Tool: amiga-re-cli 0.1.0
+; Tool: amiga-re-cli 0.1.1
 ; Config: amiga-re.toml (SHA-256 f07b378e5bb70be4c720e06fd94981a9d8a914d327c4d31d196b543822db0480)
 ; Options: library inferred, small-data base A5
 ; Selection: whole hunk
