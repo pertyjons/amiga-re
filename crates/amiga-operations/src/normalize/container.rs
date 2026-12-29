@@ -97,17 +97,9 @@ pub(super) fn normalize_container_extract(
     {
         {
             let source = normalize_source(&arguments.source)?;
-            let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-                vec![
-                    Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                        .at("$.request.arguments.destination"),
-                ]
-            })?;
-            let input_bytes = normalize_input_bytes(
-                arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
-                diagnostics,
-            )?;
+            let destination = normalize_destination(&arguments.destination)?;
+            let input_bytes =
+                normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
 
             Ok(NormalizedOperation::ContainerExtract(
                 NormalizedContainerExtract {
@@ -129,11 +121,7 @@ pub(super) fn adf_list(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
-    let input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let input_bytes = normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     let entries = normalize_count(
         arguments.maximum_entries,
         limits.maximum_entries(),
@@ -166,7 +154,7 @@ pub(super) fn lha_list(
         )?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     }))

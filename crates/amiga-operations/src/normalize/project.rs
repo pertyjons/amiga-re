@@ -218,12 +218,7 @@ pub(super) fn normalize_project_init(
         ]);
     }
 
-    let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
+    let destination = normalize_destination(&arguments.destination)?;
     let mut sources = Vec::with_capacity(arguments.sources.len());
     for (index, source) in arguments.sources.iter().enumerate() {
         sources.push(SourceName::parse(source).map_err(|error| {
@@ -249,11 +244,8 @@ pub(super) fn normalize_project_init(
         }
     }
 
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     Ok(NormalizedProjectInit {
         name: arguments.name.clone(),
         destination,
@@ -271,23 +263,18 @@ pub(super) fn migrate(
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     Ok(NormalizedOperation::ProjectMigrate(
         NormalizedProjectMigrate {
-            config: normalize_named_source(&arguments.config, "$.request.arguments.config.path")?,
+            config: normalize_source_at(&arguments.config, "$.request.arguments.config.path")?,
             name: arguments.name.clone(),
             image: arguments
                 .image
                 .as_ref()
                 .map(|image| (image.id.clone(), image.media.clone())),
-            destination: DestinationName::parse(&arguments.destination).map_err(|error| {
-                vec![
-                    Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                        .at("$.request.arguments.destination"),
-                ]
-            })?,
+            destination: normalize_destination(&arguments.destination)?,
             in_place: arguments.in_place,
             policy: arguments.policy.unwrap_or_default(),
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -302,14 +289,11 @@ pub(super) fn edit(
     // An empty edit list would prepare a plan that changes nothing and
     // commit it, which reads as "the edit was applied".
     if arguments.edits.is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "edits must name at least one change; an empty plan that commits reads \
-                 as an edit that was applied",
-            )
-            .at("$.request.arguments.edits"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.edits",
+            "edits must name at least one change; an empty plan that commits reads \
+             as an edit that was applied",
+        ));
     }
     Ok(NormalizedOperation::ProjectEdit(NormalizedProjectEdit {
         project: normalize_project(envelope.project.as_ref())?,
@@ -363,24 +347,18 @@ pub(super) fn annotations(
         (Some(image), None) => AnnotationScope::Image(image),
         (None, Some(object)) => AnnotationScope::Object(object),
         (Some(_), Some(_)) => {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "name an image or an object, not both: they are different \
-                     questions, and one answer cannot be about both address spaces",
-                )
-                .at("$.request.arguments.object"),
-            ]);
+            return Err(out_of_range(
+                "$.request.arguments.object",
+                "name an image or an object, not both: they are different \
+                 questions, and one answer cannot be about both address spaces",
+            ));
         }
         (None, None) => {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "name the image or the object to report knowledge about; an \
-                     offset means nothing until you say what it is an offset into",
-                )
-                .at("$.request.arguments.image"),
-            ]);
+            return Err(out_of_range(
+                "$.request.arguments.image",
+                "name the image or the object to report knowledge about; an \
+                 offset means nothing until you say what it is an offset into",
+            ));
         }
     };
     Ok(NormalizedOperation::ProjectAnnotations(
@@ -404,13 +382,10 @@ pub(super) fn resource_export(
     envelope: &RequestEnvelope,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     if arguments.resource.trim().is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "an export names the resource it produces",
-            )
-            .at("$.request.arguments.resource"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.resource",
+            "an export names the resource it produces",
+        ));
     }
     Ok(NormalizedOperation::ProjectResourceExport(
         NormalizedResourceExport {
@@ -428,11 +403,8 @@ pub(super) fn extract(
     diagnostics: &mut Vec<Diagnostic>,
     envelope: &RequestEnvelope,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     Ok(NormalizedOperation::ProjectExtract(
         NormalizedProjectExtract {
             project: normalize_project(envelope.project.as_ref())?,

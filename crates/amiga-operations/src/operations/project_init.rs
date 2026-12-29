@@ -44,15 +44,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
+use super::Answer;
+use super::export::withheld;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedMode, NormalizedProjectInit};
 use crate::output::{DestinationKind, PlannedOutput, WritePlan};
 use crate::protocol::Status;
-use crate::request::{MediaPolicy, OperationName};
-use crate::response::{InitializedSource, OperationOutcome, OperationResult, ProjectInitResult};
-use crate::source::SourceError;
+use crate::request::MediaPolicy;
+use crate::response::{InitializedSource, OperationResult, ProjectInitResult};
 
 /// The root document's file name, and the file whose presence means "a project
 /// already lives here".
@@ -99,64 +100,26 @@ pub(crate) fn run(
     request: &NormalizedProjectInit,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::ProjectInit,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    let fail = |code, message: String, diagnostics: &mut Vec<Diagnostic>| {
-        diagnostics.push(Diagnostic::error(code, message));
-        diagnostics.clone()
-    };
-
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                crate::output::DestinationError::Unavailable => {
-                    DiagnosticCode::OutputDestinationUnavailable
-                }
-                crate::output::DestinationError::Unusable { .. } => {
-                    DiagnosticCode::OutputDestinationUnusable
-                }
-            };
-            return outcome(
-                Status::Error,
-                fail(code, error.to_string(), &mut diagnostics),
-                None,
-            );
-        }
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
     // Checked before anything is read, because it is the cheapest refusal and
     // the one a caller is most likely to hit.
     if destination.join(ROOT_DOCUMENT).exists() {
-        return outcome(
-            Status::Error,
-            fail(
-                DiagnosticCode::OutputDestinationRefused,
-                format!(
-                    "a project already exists at {:?}; `project.init` does not replace one. \
-                     Remove that project directory yourself if you mean to discard it: \
-                     replacing a reviewed project is a deliberate act rather than a flag",
-                    request.destination.as_str()
-                ),
-                &mut diagnostics,
+        return Err(Diagnostic::error(
+            DiagnosticCode::OutputDestinationRefused,
+            format!(
+                "a project already exists at {:?}; `project.init` does not replace one. \
+                 Remove that project directory yourself if you mean to discard it: \
+                 replacing a reviewed project is a deliberate act rather than a flag",
+                request.destination.as_str()
             ),
-            None,
-        );
+        ));
     }
 
-    let prepared = match prepare_sources(request, context, &destination, &diagnostics) {
-        Ok(prepared) => prepared,
-        Err(outcome_diagnostics) => return outcome(Status::Error, outcome_diagnostics, None),
-    };
+    let prepared = prepare_sources(request, context, &destination)?;
     events.emit(OperationEvent::Progress {
         phase: "resolve_sources",
         completed: prepared.len() as u64,
@@ -183,15 +146,10 @@ pub(crate) fn run(
     let mut seen = BTreeSet::new();
     for (path, _) in &files {
         if !seen.insert(path.clone()) {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::OutputDestinationRefused,
-                    format!("two planned outputs claim {path:?}"),
-                    &mut diagnostics,
-                ),
-                None,
-            );
+            return Err(Diagnostic::error(
+                DiagnosticCode::OutputDestinationRefused,
+                format!("two planned outputs claim {path:?}"),
+            ));
         }
     }
 
@@ -201,11 +159,7 @@ pub(crate) fn run(
         crate::output::OutputPolicy::CreateOnly,
         files
             .iter()
-            .map(|(path, bytes)| PlannedOutput {
-                path: path.clone(),
-                size: bytes.len() as u64,
-                sha256: amiga_core::sha256(bytes),
-            })
+            .map(|(path, bytes)| PlannedOutput::new(path.clone(), bytes))
             .collect(),
         Vec::new(),
     );
@@ -233,36 +187,8 @@ pub(crate) fn run(
         }))
     };
 
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(false, Vec::new()));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::RequestExecutionModeUnsupported,
-                    "`project.init` writes; ask for `prepare` or `commit_reviewed`".to_owned(),
-                    &mut diagnostics,
-                ),
-                None,
-            );
-        }
-    };
-
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this project, which now has \
-                 digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(false, Vec::new()));
+    if let Some(status) = withheld(&plan, mode, "project", diagnostics)? {
+        return Ok((status, result(false, Vec::new())));
     }
 
     match commit(&destination, &files) {
@@ -272,17 +198,15 @@ pub(crate) fn run(
                 completed: written.len() as u64,
                 total: Some(files.len() as u64),
             });
-            outcome(Status::Success, diagnostics, result(true, written))
+            Ok((Status::Success, result(true, written)))
         }
-        Err(error) => outcome(
-            Status::Conflict,
-            fail(
+        Err(error) => {
+            diagnostics.push(Diagnostic::error(
                 DiagnosticCode::OutputDestinationRefused,
                 error,
-                &mut diagnostics,
-            ),
-            None,
-        ),
+            ));
+            Ok((Status::Conflict, None))
+        }
     }
 }
 
@@ -291,8 +215,7 @@ fn prepare_sources(
     request: &NormalizedProjectInit,
     context: &ExecutionContext<'_>,
     destination: &Path,
-    diagnostics: &[Diagnostic],
-) -> Result<Vec<PreparedSource>, Vec<Diagnostic>> {
+) -> Result<Vec<PreparedSource>, Diagnostic> {
     let limits = context.limits();
     let mut prepared: Vec<PreparedSource> = Vec::with_capacity(request.sources.len());
     let mut ids = BTreeSet::new();
@@ -301,24 +224,13 @@ fn prepare_sources(
     for name in &request.sources {
         let resolved = context
             .resolver()
-            .resolve(name, request.maximum_input_bytes)
-            .map_err(|error| {
-                let code = match error {
-                    SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                    SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                    SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-                };
-                let mut carried = diagnostics.to_vec();
-                carried.push(Diagnostic::error(code, error.to_string()));
-                carried
-            })?;
+            .resolve(name, request.maximum_input_bytes)?;
 
         // The aggregate ceiling, which the per-source one cannot express: a
         // hundred legal sources are still an illegal amount of memory.
         total_bytes = total_bytes.saturating_add(resolved.size());
         if total_bytes > limits.maximum_total_input_bytes() {
-            let mut carried = diagnostics.to_vec();
-            carried.push(Diagnostic::error(
+            return Err(Diagnostic::error(
                 DiagnosticCode::LimitExceeded,
                 format!(
                     "the chosen sources total at least {total_bytes} bytes, over the ceiling \
@@ -326,7 +238,6 @@ fn prepare_sources(
                     limits.maximum_total_input_bytes()
                 ),
             ));
-            return Err(carried);
         }
 
         let display_name = name
@@ -337,15 +248,13 @@ fn prepare_sources(
             .to_owned();
         let id = format!("source:{}", amiga_project::safe_component(&display_name));
         if !ids.insert(id.clone()) {
-            let mut carried = diagnostics.to_vec();
-            carried.push(Diagnostic::error(
+            return Err(Diagnostic::error(
                 DiagnosticCode::RequestMalformed,
                 format!(
                     "two sources derive the id {id:?}; rename one, because a project cannot \
                      hold two things under one identity"
                 ),
             ));
-            return Err(carried);
         }
         let component = amiga_project::path_component(&id);
 
@@ -606,10 +515,10 @@ fn programs_document(
         "id": "program:main",
         "name": request.name,
         "notes": "Written by `project.init` from the HUNK parse of each source that is an \
-                  executable. Every load map here is the nominal contiguous layout derived from \
-                  segment sizes, not an address anyone observed: a relocatable executable has no \
-                  inherent runtime base. Record an observed layout as a second load map rather \
-                  than by editing this one.",
+         executable. Every load map here is the nominal contiguous layout derived from \
+         segment sizes, not an address anyone observed: a relocatable executable has no \
+         inherent runtime base. Record an observed layout as a second load map rather \
+         than by editing this one.",
         "images": images,
     }))
 }

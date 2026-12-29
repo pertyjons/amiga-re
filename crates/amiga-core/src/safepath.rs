@@ -87,31 +87,25 @@ pub fn ensure_dir(path: &Path) -> Result<(), PathError> {
         }
         return Ok(());
     }
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        ensure_dir(parent)?;
-    }
+    ensure_parent_dir(path)?;
     fs::create_dir(path).map_err(|error| io("create directory", path, error))
+}
+
+/// Ensure the directory holding `path`, when `path` names one.
+fn ensure_parent_dir(path: &Path) -> Result<(), PathError> {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => ensure_dir(parent),
+        _ => Ok(()),
+    }
 }
 
 /// Prepare a directory to receive an extraction. Refuses to replace an existing
 /// path unless `force` is set, and never follows a symlink.
 pub fn prepare_output_dir(path: &Path, force: bool) -> Result<(), PathError> {
-    if path.exists() {
-        if !force {
-            return Err(PathError::AlreadyExists {
-                path: display(path),
-            });
-        }
-        reject_symlink(path)?;
-        if !path.is_dir() {
-            return Err(PathError::NotADirectory {
-                path: display(path),
-            });
-        }
-        return Ok(());
+    if path.exists() && !force {
+        return Err(PathError::AlreadyExists {
+            path: display(path),
+        });
     }
     ensure_dir(path)
 }
@@ -120,13 +114,7 @@ pub fn prepare_output_dir(path: &Path, force: bool) -> Result<(), PathError> {
 /// refuse to write through a symlink, and create the parent directory.
 pub fn prepare_output_file(path: &Path, force: bool) -> Result<(), PathError> {
     validate_output_file(path, force)?;
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        ensure_dir(parent)?;
-    }
-    Ok(())
+    ensure_parent_dir(path)
 }
 
 /// Validate a future single-file output without changing the filesystem.
@@ -143,8 +131,8 @@ pub fn validate_output_file(path: &Path, force: bool) -> Result<(), PathError> {
             path: display(path),
         });
     }
+    reject_symlink(path)?;
     if path.exists() {
-        reject_symlink(path)?;
         if !path.is_file() {
             return Err(PathError::NotAFile {
                 path: display(path),
@@ -155,8 +143,6 @@ pub fn validate_output_file(path: &Path, force: bool) -> Result<(), PathError> {
                 path: display(path),
             });
         }
-    } else {
-        reject_symlink(path)?;
     }
     for ancestor in path.ancestors().skip(1) {
         if ancestor.as_os_str().is_empty() || !ancestor.exists() {

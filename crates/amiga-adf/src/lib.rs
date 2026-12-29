@@ -384,10 +384,10 @@ impl<'a> Image<'a> {
     /// file size.
     pub fn read_file(&self, entry: &Entry) -> Result<Vec<u8>, Error> {
         if entry.kind != EntryKind::File {
-            return Err(Error::InvalidBlock {
-                block: entry.header_block.get(),
-                message: "entry is not a file".into(),
-            });
+            return Err(invalid_block(
+                entry.header_block.get(),
+                "entry is not a file",
+            ));
         }
         if entry.size.get() == 0 {
             // Some mastered disks retain a stale first-data pointer on an empty
@@ -435,21 +435,19 @@ impl<'a> Image<'a> {
                 let kind = read_i32(header, 0);
                 let secondary = read_i32(header, 508);
                 if kind != TYPE_LIST || secondary != ST_FILE {
-                    return Err(Error::InvalidBlock {
-                        block: current_header,
-                        message: format!(
-                            "expected a file extension block, found type {kind} / {secondary}"
-                        ),
-                    });
+                    return Err(invalid_block(
+                        current_header,
+                        format!("expected a file extension block, found type {kind} / {secondary}"),
+                    ));
                 }
             }
 
             let high_seq = read_u32(header, 8) as usize;
             if high_seq > HASH_SIZE {
-                return Err(Error::InvalidBlock {
-                    block: current_header,
-                    message: format!("data table claims {high_seq} entries, above {HASH_SIZE}"),
-                });
+                return Err(invalid_block(
+                    current_header,
+                    format!("data table claims {high_seq} entries, above {HASH_SIZE}"),
+                ));
             }
             for sequence in 1..=high_seq {
                 if result.len() >= declared {
@@ -460,10 +458,10 @@ impl<'a> Image<'a> {
                 let index = HASH_SIZE - sequence;
                 let data_block = read_u32(header, TABLE_OFFSET + index * 4);
                 if data_block == 0 {
-                    return Err(Error::InvalidBlock {
-                        block: current_header,
-                        message: format!("data table entry {sequence} of {high_seq} is empty"),
-                    });
+                    return Err(invalid_block(
+                        current_header,
+                        format!("data table entry {sequence} of {high_seq} is empty"),
+                    ));
                 }
                 // The header repeats its first data block in `first_data`. That
                 // redundancy is the only independent check available on the table
@@ -471,14 +469,14 @@ impl<'a> Image<'a> {
                 if !first_block_checked {
                     first_block_checked = true;
                     if entry.first_data != 0 && entry.first_data != data_block {
-                        return Err(Error::InvalidBlock {
-                            block: entry.header_block.get(),
-                            message: format!(
+                        return Err(invalid_block(
+                            entry.header_block.get(),
+                            format!(
                                 "data table starts at block {data_block} but first_data \
                                  names {}",
                                 entry.first_data
                             ),
-                        });
+                        ));
                     }
                 }
                 if !seen_data.insert(data_block) {
@@ -525,34 +523,31 @@ impl<'a> Image<'a> {
             }
             let data = block(self.bytes, current)?;
             if read_i32(data, 0) != TYPE_DATA {
-                return Err(Error::InvalidBlock {
-                    block: current,
-                    message: "expected an OFS data block".into(),
-                });
+                return Err(invalid_block(current, "expected an OFS data block"));
             }
             let owner = read_u32(data, 4);
             if owner != entry.header_block.get() {
-                return Err(Error::InvalidBlock {
-                    block: current,
-                    message: format!(
+                return Err(invalid_block(
+                    current,
+                    format!(
                         "data block belongs to header {owner}, expected {}",
                         entry.header_block
                     ),
-                });
+                ));
             }
             let sequence = read_u32(data, 8);
             if sequence != expected_sequence {
-                return Err(Error::InvalidBlock {
-                    block: current,
-                    message: format!("data sequence is {sequence}, expected {expected_sequence}"),
-                });
+                return Err(invalid_block(
+                    current,
+                    format!("data sequence is {sequence}, expected {expected_sequence}"),
+                ));
             }
             let data_size = read_u32(data, 12) as usize;
             if data_size > BLOCK_SIZE - 24 {
-                return Err(Error::InvalidBlock {
-                    block: current,
-                    message: format!("data payload is too large: {data_size}"),
-                });
+                return Err(invalid_block(
+                    current,
+                    format!("data payload is too large: {data_size}"),
+                ));
             }
             let remaining = entry.size.get() as usize - result.len();
             result.extend_from_slice(&data[24..24 + data_size.min(remaining)]);
@@ -586,30 +581,30 @@ impl<'a> Image<'a> {
         if read_i32(directory, 0) != TYPE_HEADER
             || (secondary != ST_ROOT && secondary != ST_USERDIR)
         {
-            return Err(Error::InvalidBlock {
-                block: directory_block,
-                message: "expected a root or directory header".into(),
-            });
+            return Err(invalid_block(
+                directory_block,
+                "expected a root or directory header",
+            ));
         }
 
         let bucket_heads: Vec<u32> = (0..HASH_SIZE)
-            .map(|index| read_u32(directory, 24 + index * 4))
+            .map(|index| read_u32(directory, TABLE_OFFSET + index * 4))
             .collect();
         for mut current in bucket_heads {
             let mut chain = HashSet::new();
             while current != 0 {
                 if !chain.insert(current) {
-                    return Err(Error::InvalidBlock {
-                        block: current,
-                        message: "directory hash chain contains a cycle".into(),
-                    });
+                    return Err(invalid_block(
+                        current,
+                        "directory hash chain contains a cycle",
+                    ));
                 }
                 let header = block(self.bytes, current)?;
                 if read_i32(header, 0) != TYPE_HEADER {
-                    return Err(Error::InvalidBlock {
-                        block: current,
-                        message: "directory entry is not a header block".into(),
-                    });
+                    return Err(invalid_block(
+                        current,
+                        "directory entry is not a header block",
+                    ));
                 }
                 let name = block_name(header, current)?;
                 validate_name(&name, current)?;
@@ -619,10 +614,10 @@ impl<'a> Image<'a> {
                     ST_FILE => EntryKind::File,
                     ST_USERDIR => EntryKind::Directory,
                     other => {
-                        return Err(Error::InvalidBlock {
-                            block: current,
-                            message: format!("unsupported secondary type {other}"),
-                        });
+                        return Err(invalid_block(
+                            current,
+                            format!("unsupported secondary type {other}"),
+                        ));
                     }
                 };
                 let entry = Entry {
@@ -659,6 +654,13 @@ impl<'a> Image<'a> {
     }
 }
 
+fn invalid_block(block: u32, message: impl Into<String>) -> Error {
+    Error::InvalidBlock {
+        block,
+        message: message.into(),
+    }
+}
+
 fn find_root(bytes: &[u8]) -> Option<u32> {
     let blocks = bytes.len() / BLOCK_SIZE;
     let midpoint = blocks / 2;
@@ -685,10 +687,7 @@ fn is_root(candidate: &[u8]) -> bool {
 fn block(bytes: &[u8], number: u32) -> Result<&[u8], Error> {
     let contents = raw_block(bytes, number)?;
     if !valid_checksum(contents) {
-        return Err(Error::InvalidBlock {
-            block: number,
-            message: "invalid block checksum".into(),
-        });
+        return Err(invalid_block(number, "invalid block checksum"));
     }
     Ok(contents)
 }
@@ -715,7 +714,7 @@ fn valid_checksum(bytes: &[u8]) -> bool {
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .map(|chunk| u32::from_be_bytes(*chunk))
         .fold(0_u32, u32::wrapping_add)
         == 0
 }
@@ -726,8 +725,8 @@ fn valid_boot_checksum(bytes: &[u8]) -> bool {
         return false;
     };
     let mut sum = 0_u32;
-    for chunk in boot.as_chunks::<4>().0.iter() {
-        let value = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for chunk in boot.as_chunks::<4>().0 {
+        let value = u32::from_be_bytes(*chunk);
         let (next, carry) = sum.overflowing_add(value);
         sum = next.wrapping_add(u32::from(carry));
     }
@@ -737,10 +736,10 @@ fn valid_boot_checksum(bytes: &[u8]) -> bool {
 fn block_name(header: &[u8], block: u32) -> Result<String, Error> {
     let length = header[432] as usize;
     if length == 0 || length > 30 {
-        return Err(Error::InvalidBlock {
+        return Err(invalid_block(
             block,
-            message: format!("invalid BCPL name length {length}"),
-        });
+            format!("invalid BCPL name length {length}"),
+        ));
     }
     Ok(amiga_core::latin1(&header[433..433 + length]))
 }
@@ -752,10 +751,7 @@ fn validate_name(name: &str, block: u32) -> Result<(), Error> {
         || name.contains('\\')
         || name.contains('\0')
     {
-        return Err(Error::InvalidBlock {
-            block,
-            message: format!("unsafe entry name {name:?}"),
-        });
+        return Err(invalid_block(block, format!("unsafe entry name {name:?}")));
     }
     Ok(())
 }
@@ -797,7 +793,7 @@ mod tests {
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|chunk| u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .map(|chunk| u32::from_be_bytes(*chunk))
             .fold(0_u32, u32::wrapping_add);
         write_u32(block, 20, 0_u32.wrapping_sub(sum));
     }
@@ -850,7 +846,7 @@ mod tests {
         write_u32(block, 4, 0);
         let mut sum = 0_u32;
         for chunk in block[..Bootblock::SIZE].as_chunks::<4>().0.iter() {
-            let value = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            let value = u32::from_be_bytes(*chunk);
             let (next, carry) = sum.overflowing_add(value);
             sum = next.wrapping_add(u32::from(carry));
         }

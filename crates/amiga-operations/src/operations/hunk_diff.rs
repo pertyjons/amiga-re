@@ -11,54 +11,51 @@
 //! write plan, provenance manifest, and overwrite policy come from the shared output
 //! layer.
 
+use super::Answer;
+use super::export::{Reviewed, ReviewedExport, file_digests};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedHunkDiff, NormalizedHunkDiffExport, NormalizedMode};
-use crate::output::{DestinationError, PlannedOutput, WritePlan};
+use crate::output::DestinationKind;
 use crate::protocol::Status;
 use crate::request::{HunkDiffFormat, OperationName};
 use crate::response::{
     ByteRangeReport, HunkDiffEntry, HunkDiffExportResult, HunkDiffResult, HunkPresence,
-    OperationOutcome, OperationResult, RelocationReport, SourcePin,
+    OperationResult, RelocationReport, SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedHunkDiff,
     context: &ExecutionContext<'_>,
-    diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let (status, diagnostics, result) = compare(request, context, diagnostics, events);
-    OperationOutcome {
-        operation: OperationName::AnalysisHunkDiff,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: result.map(OperationResult::AnalysisHunkDiff),
-    }
+) -> Answer {
+    let Some(compared) = compare(request, context, diagnostics, events) else {
+        return Ok((Status::Error, None));
+    };
+    Ok((
+        Status::Success,
+        Some(OperationResult::AnalysisHunkDiff(compared)),
+    ))
 }
 
-/// Compare the two images, returning the status, the diagnostics, and the
-/// report when there is one.
+/// Compare the two images, or record why either could not be read.
 ///
 /// Separate from [`run`] so the export can reach the comparison without going
 /// through an outcome addressed to the other operation name.
 fn compare(
     request: &NormalizedHunkDiff,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> (Status, Vec<Diagnostic>, Option<HunkDiffResult>) {
+) -> Option<HunkDiffResult> {
     let mut resolve = |name: &crate::normalize::NormalizedSource, path: &str| match context
         .resolve_source(name, request.maximum_input_bytes)
     {
         Ok(source) => Some(source),
         Err(error) => {
-            diagnostics
-                .push(Diagnostic::error(source_error_code(&error), error.to_string()).at(path));
+            diagnostics.push(Diagnostic::from(error).at(path));
             None
         }
     };
@@ -68,13 +65,13 @@ fn compare(
         resolve(&request.a, "$.request.arguments.a"),
         resolve(&request.b, "$.request.arguments.b"),
     ) else {
-        return (Status::Error, diagnostics, None);
+        return None;
     };
 
-    let parsed_a = parse(source_a.bytes(), "a", &mut diagnostics);
-    let parsed_b = parse(source_b.bytes(), "b", &mut diagnostics);
+    let parsed_a = parse(source_a.bytes(), "a", diagnostics);
+    let parsed_b = parse(source_b.bytes(), "b", diagnostics);
     let (Some(executable_a), Some(executable_b)) = (parsed_a, parsed_b) else {
-        return (Status::Error, diagnostics, None);
+        return None;
     };
 
     events.emit(OperationEvent::Progress {
@@ -140,60 +137,32 @@ fn compare(
         })
         .collect();
 
-    let result = HunkDiffResult {
-        a: SourcePin {
-            size: source_a.size(),
-            sha256: source_a.sha256().to_owned(),
-        },
-        b: SourcePin {
-            size: source_b.size(),
-            sha256: source_b.sha256().to_owned(),
-        },
+    Some(HunkDiffResult {
+        a: SourcePin::of(&source_a),
+        b: SourcePin::of(&source_b),
         identical: compared.is_empty(),
         changed_hunks: hunks.iter().filter(|hunk| !hunk.unchanged).count(),
         hunks,
-    };
-    (Status::Success, diagnostics, Some(result))
+    })
 }
 
 pub(crate) fn export(
     request: &NormalizedHunkDiffExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisHunkDiffExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
     // The comparison is the read operation's, run through its own code path:
     // one set of bounds, one set of diagnostics, one answer.
-    let (status, diagnostics, compared) = compare(&request.diff, context, diagnostics, events);
-    let Some(compared) = compared else {
-        return outcome(status, diagnostics, None);
+    let Some(compared) = compare(&request.diff, context, diagnostics, events) else {
+        return Ok((Status::Error, None));
     };
-    let mut diagnostics = diagnostics;
 
     let bytes = match request.format {
-        HunkDiffFormat::Json => match serde_json::to_vec_pretty(&serde_json::json!({
+        HunkDiffFormat::Json => serde_json::to_vec_pretty(&serde_json::json!({
             "schema": OperationName::AnalysisHunkDiffExport.as_str(),
             "format_version": 1,
             "a": {
@@ -209,16 +178,13 @@ pub(crate) fn export(
             "identical": compared.identical,
             "changed_hunks": compared.changed_hunks,
             "hunks": compared.hunks,
-        })) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::AnalysisReportEncodeFailed,
-                    error.to_string(),
-                ));
-                return outcome(Status::Error, diagnostics, None);
-            }
-        },
+        }))
+        .map_err(|error| {
+            Diagnostic::error(
+                DiagnosticCode::AnalysisReportEncodeFailed,
+                error.to_string(),
+            )
+        })?,
         HunkDiffFormat::Text => render_text(
             &compared,
             &request.diff.a.display_name(),
@@ -227,62 +193,23 @@ pub(crate) fn export(
         .into_bytes(),
     };
 
-    let plan = WritePlan::new(
-        &request.destination,
-        crate::output::DestinationKind::File,
-        request.policy,
-        vec![PlannedOutput {
-            path: request.file_name.clone(),
-            size: bytes.len() as u64,
-            sha256: amiga_core::sha256(&bytes),
-        }],
-        Vec::new(),
-    );
-    let result = |plan: WritePlan, committed| {
-        Some(OperationResult::AnalysisHunkDiffExport(
-            HunkDiffExportResult {
-                a: compared.a.clone(),
-                b: compared.b.clone(),
-                identical: compared.identical,
-                changed_hunks: compared.changed_hunks,
-                format: request.format,
-                plan,
-                committed,
-            },
-        ))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this comparison, \
-                 which now has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(plan, false));
-    }
-
     // Both pins are in the manifest. A recorded comparison of two images
     // nobody can identify afterwards is a claim rather than a record.
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "comparison",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
+        kind: DestinationKind::File,
+        policy: request.policy,
+        files: vec![(request.file_name.clone(), bytes)],
+    }
+    .write(diagnostics, |plan| serde_json::json!({
         "format_version": 1,
         "operation": OperationName::AnalysisHunkDiffExport.as_str(),
         "sources": [
@@ -290,54 +217,22 @@ pub(crate) fn export(
             { "name": request.diff.b.display_name(), "size": compared.b.size, "sha256": compared.b.sha256 },
         ],
         "format": request.format.as_str(),
-        "files": [{ "path": request.file_name, "sha256": amiga_core::sha256(&bytes) }],
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::AnalysisReportEncodeFailed,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let write_plan = match amiga_core::ExtractionPlan::new(
-        vec![amiga_core::PlannedFile {
-            path: std::path::PathBuf::from(&request.file_name),
-            bytes,
-        }],
-        Vec::new(),
-    ) {
-        Ok(plan) => plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    // A single named file into a directory this toolkit does not own: the policy
-    // governs that file and its manifest, and nothing else in the directory is
-    // read, written, or removed. Owning the directory — which is what `commit`
-    // does — would refuse an ordinary output path for existing, and make
-    // `create_only` mean "only into an empty folder".
-    match write_plan.commit_file(
-        &destination.join(&request.file_name),
-        request.policy.permits_replacement(),
-        &manifest,
-    ) {
-        Ok(_) => outcome(Status::Success, diagnostics, result(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Error, diagnostics, result(plan, false))
-        }
-    }
+        "files": file_digests(plan),
+    }))?;
+    Ok((
+        status,
+        Some(OperationResult::AnalysisHunkDiffExport(
+            HunkDiffExportResult {
+                a: compared.a,
+                b: compared.b,
+                identical: compared.identical,
+                changed_hunks: compared.changed_hunks,
+                format: request.format,
+                plan,
+                committed,
+            },
+        )),
+    ))
 }
 
 /// The human-readable rendering, for the callers that want a report to read
@@ -429,12 +324,4 @@ fn relocations(relocations: &[amiga_hunk::Relocation]) -> Vec<RelocationReport> 
             target_hunk: relocation.target_hunk,
         })
         .collect()
-}
-
-const fn source_error_code(error: &SourceError) -> DiagnosticCode {
-    match error {
-        SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-        SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-        SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-    }
 }

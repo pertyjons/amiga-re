@@ -92,22 +92,15 @@ pub(super) fn survey(
         .minimum_string_length
         .unwrap_or(amiga_analysis::DEFAULT_SURVEY_MIN_STRING_LENGTH);
     if !(MIN_STRING_LENGTH_FLOOR..=MIN_STRING_LENGTH_CEILING).contains(&minimum_string_length) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "minimum_string_length must be between {MIN_STRING_LENGTH_FLOOR} and {MIN_STRING_LENGTH_CEILING}"
-                ),
-            )
-            .at("$.request.arguments.minimum_string_length"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.minimum_string_length",
+            format!(
+                "minimum_string_length must be between {MIN_STRING_LENGTH_FLOOR} and {MIN_STRING_LENGTH_CEILING}"
+            ),
+        ));
     }
 
-    let input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let input_bytes = normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     let regions = normalize_count(
         arguments.maximum_regions,
         limits.maximum_regions(),
@@ -132,38 +125,18 @@ pub(super) fn carve(
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
     if arguments.length == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "length must be at least 1; an empty carve writes nothing",
-            )
-            .at("$.request.arguments.length"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.length",
+            "length must be at least 1; an empty carve writes nothing",
+        ));
     }
-    let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
-    let file_name = arguments
-        .file_name
-        .clone()
-        .unwrap_or_else(|| DEFAULT_CARVE_FILE_NAME.to_owned());
-    if DestinationName::parse(&file_name).is_err() || file_name.contains('/') {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestSourceNameInvalid,
-                "file_name must be one relative path component",
-            )
-            .at("$.request.arguments.file_name"),
-        ]);
-    }
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
+    let (destination, file_name) = normalize_single_file_destination(
+        &arguments.destination,
+        arguments.file_name.as_deref(),
+        DEFAULT_CARVE_FILE_NAME,
     )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
 
     Ok(NormalizedOperation::SourceCarve(NormalizedCarve {
         source,
@@ -187,13 +160,10 @@ pub(super) fn read(
     // as a successful read of zero bytes would answer a question the
     // caller cannot have meant.
     if length == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "length must be at least 1; a window of no bytes is not a view",
-            )
-            .at("$.request.arguments.length"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.length",
+            "length must be at least 1; a window of no bytes is not a view",
+        ));
     }
     Ok(NormalizedOperation::SourceRead(NormalizedSourceRead {
         source: normalize_source(&arguments.source)?,
@@ -202,7 +172,7 @@ pub(super) fn read(
         length,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     }))

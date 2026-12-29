@@ -15,17 +15,16 @@
 //! and a list that silently omitted it would read as "this routine only touches
 //! the Copper list" — which is exactly the claim it disproves.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedCopperReferences;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
     CopperChange, CopperEffectiveList, CopperPatchSite, CopperPatchWrite, CopperReferencesResult,
-    CopperWord, OperationOutcome, OperationResult, SourcePin,
+    CopperWord, OperationResult, SourcePin,
 };
-use crate::source::SourceError;
 
 /// Write `value` into `buffer` at `offset`, `size` bytes wide, big-endian.
 ///
@@ -48,83 +47,40 @@ fn apply_write(buffer: &mut [u8], offset: usize, size: usize, value: u32) {
 pub(crate) fn run(
     request: &NormalizedCopperReferences,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::HardwareCopperReferences,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    let resolve = |name: &crate::normalize::NormalizedSource| {
-        context
-            .resolve_source(name, request.maximum_input_bytes)
-            .map_err(|error| {
-                let code = match error {
-                    SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                    SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                    SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-                };
-                Diagnostic::error(code, error.to_string())
-            })
-    };
-
-    let source = match resolve(&request.source) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let template_source = match resolve(&request.template_source) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic.at("$.request.arguments.template.source"));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let hunk = match super::code::locate(source.bytes(), request.hunk, &request.entries) {
-        Ok(hunk) => hunk,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
+    let template_source = context
+        .resolve_source(&request.template_source, request.maximum_input_bytes)
+        .map_err(|error| Diagnostic::from(error).at("$.request.arguments.template.source"))?;
+    let hunk = super::code::locate(source.bytes(), request.hunk, &request.entries)?;
     let analysis = hunk.analyze(&request.entries, request.origin);
 
     let Some(slice) = template_source
         .bytes()
         .get(request.template_offset as usize..)
     else {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::SourceRangeOutsideSource,
-                format!(
-                    "template offset {:#x} is past the end of the {}-byte source",
-                    request.template_offset,
-                    template_source.size()
-                ),
-            )
-            .at("$.request.arguments.template.offset"),
-        );
-        return outcome(Status::Error, diagnostics, None);
+        return Err(Diagnostic::error(
+            DiagnosticCode::SourceRangeOutsideSource,
+            format!(
+                "template offset {:#x} is past the end of the {}-byte source",
+                request.template_offset,
+                template_source.size()
+            ),
+        )
+        .at("$.request.arguments.template.offset"));
     };
     let template = amiga_hw::copper::decode(slice, 0);
     if template.is_empty() {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::AnalysisRecordUnreadable,
-                format!(
-                    "no Copper instructions at {:#x} in the template source",
-                    request.template_offset
-                ),
-            )
-            .at("$.request.arguments.template.offset"),
-        );
-        return outcome(Status::Error, diagnostics, None);
+        return Err(Diagnostic::error(
+            DiagnosticCode::AnalysisRecordUnreadable,
+            format!(
+                "no Copper instructions at {:#x} in the template source",
+                request.template_offset
+            ),
+        )
+        .at("$.request.arguments.template.offset"));
     }
     let list_bytes = template
         .last()
@@ -254,18 +210,12 @@ pub(crate) fn run(
     }
 
     let result = CopperReferencesResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         origin: request.origin,
         entries: request.entries.clone(),
         pointer_register: request.pointer_register,
-        template_source: SourcePin {
-            size: template_source.size(),
-            sha256: template_source.sha256().to_owned(),
-        },
+        template_source: SourcePin::of(&template_source),
         template_offset: request.template_offset,
         template_address: request.template_address,
         template: template
@@ -282,9 +232,8 @@ pub(crate) fn run(
         writes_in_list,
         effective,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::HardwareCopperReferences(result)),
-    )
+    ))
 }

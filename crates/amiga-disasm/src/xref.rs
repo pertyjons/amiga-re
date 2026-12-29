@@ -15,7 +15,7 @@
 //! fact on whatever instruction happens to sit there.
 //!
 //! **Which operands it looks at is not this module's own list.** It walks
-//! `globals::for_each_operand_access`, the one classifier every operand walk
+//! `globals::for_each_access`, the one classifier every operand walk
 //! goes through, and asserts its `OperandCoverage`. A second parallel list is how this module
 //! came to miss `RegisterDirectionSizeEffectiveAddress` (ADD/AND/CMP/EOR/OR/SUB),
 //! `RegisterSizeEffectiveAddress` (ADDA/CMPA/SUBA) and `DirectionEffectiveAddress`
@@ -25,10 +25,9 @@
 //! silence.
 
 use m68000::addressing_modes::AddressingMode;
-use m68000::isa::Isa;
 
 use crate::control_flow::{ControlFlowAnalysis, OperandRole, operand_longword_position};
-use crate::globals::{OperandCoverage, for_each_operand_access, sign_extend_word};
+use crate::globals::{for_each_access, sign_extend_word};
 
 /// How an instruction names its target.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
@@ -69,26 +68,17 @@ pub struct Reference {
 pub fn references(analysis: &ControlFlowAnalysis) -> Vec<Reference> {
     let mut found = Vec::new();
     for (site, decoded) in &analysis.instructions {
-        let coverage = for_each_operand_access(
-            Isa::from(decoded.instruction.opcode),
-            decoded.instruction.operands,
-            |mode, _size, access| {
-                if let Some((target, kind)) = resolve(mode) {
-                    let role = OperandRole::for_access(decoded.instruction.operands, access);
-                    found.push(Reference {
-                        site: *site,
-                        target,
-                        kind,
-                        operand: operand_longword_position(decoded, role),
-                    });
-                }
-            },
-        );
-        debug_assert_eq!(
-            coverage,
-            OperandCoverage::Complete,
-            "an operand form this classifier does not name references nothing at all"
-        );
+        for_each_access(decoded, |mode, _size, access| {
+            if let Some((target, kind)) = resolve(mode) {
+                let role = OperandRole::for_access(decoded.instruction.operands, access);
+                found.push(Reference {
+                    site: *site,
+                    target,
+                    kind,
+                    operand: operand_longword_position(decoded, role),
+                });
+            }
+        });
     }
     found
 }

@@ -122,7 +122,7 @@ pub(super) fn copper_scan(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -140,16 +140,13 @@ pub(super) fn copper_decode(
     // decoding from an odd offset would produce a plausible stream the
     // hardware never sees.
     if !offset.is_multiple_of(2) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "offset {offset:#x} is odd; a Copper instruction begins on a word \
-                     boundary"
-                ),
-            )
-            .at("$.request.arguments.offset"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.offset",
+            format!(
+                "offset {offset:#x} is odd; a Copper instruction begins on a word \
+                 boundary"
+            ),
+        ));
     }
     Ok(NormalizedOperation::HardwareCopperDecode(
         NormalizedCopperDecode {
@@ -164,7 +161,7 @@ pub(super) fn copper_decode(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -192,7 +189,7 @@ pub(super) fn register_references(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -206,36 +203,28 @@ pub(super) fn copper_references(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     if arguments.pointer_register > 7 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "pointer_register {} is not an address register (A0-A7)",
-                    arguments.pointer_register
-                ),
-            )
-            .at("$.request.arguments.pointer_register"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.pointer_register",
+            format!(
+                "pointer_register {} is not an address register (A0-A7)",
+                arguments.pointer_register
+            ),
+        ));
     }
     // The pointer register's value is read *at* the entry, so an
     // unnamed entry leaves the writes with no origin to be measured
     // from. Defaulting to offset zero would silently measure them from
     // the wrong place, which is worse than refusing.
     if arguments.entries.is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "entries must name the patch routine's entry; the pointer register's \
-                 value is read there, so without one the writes have no origin",
-            )
-            .at("$.request.arguments.entries"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.entries",
+            "entries must name the patch routine's entry; the pointer register's \
+             value is read there, so without one the writes have no origin",
+        ));
     }
     let source = normalize_source(&arguments.source)?;
     let template_source = match &arguments.template.source {
-        Some(locator) => {
-            normalize_named_source(locator, "$.request.arguments.template.source.path")?
-        }
+        Some(locator) => normalize_source_at(locator, "$.request.arguments.template.source.path")?,
         None => source.clone(),
     };
     Ok(NormalizedOperation::HardwareCopperReferences(
@@ -265,7 +254,7 @@ pub(super) fn copper_references(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },

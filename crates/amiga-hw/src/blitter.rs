@@ -833,10 +833,27 @@ impl Blitter {
             Err(refusal) => return refuse(refusal, Vec::new()),
         };
 
-        let mut observations = self.observations_for_run(&extents);
-        let mut outcome = self.run(size, initial, memory, &mut observations);
-        outcome.dma_assumed = dma_assumed;
-        outcome
+        let observations = self.observations_for_run(&extents);
+        let mut progress = DatapathProgress {
+            words_written: 0,
+            zero: true,
+        };
+        let refused = self.run(size, memory, &mut progress).err();
+        let zero = refused.is_none().then_some(progress.zero);
+        if let Some(zero) = zero {
+            self.zero = Some(zero);
+        }
+        BlitOutcome {
+            size,
+            datapath_words: words,
+            words_written: progress.words_written,
+            zero,
+            initial_pointers: initial,
+            final_pointers: self.pointers(),
+            dma_assumed,
+            observations,
+            refused,
+        }
     }
 
     /// Everything worth saying about a blit that is about to run.
@@ -922,13 +939,15 @@ impl Blitter {
     /// The datapath. One pass, per word, per row, with one pending destination
     /// word — "the first two sets of sources are fetched before the first
     /// destination is written", which is a queue holding exactly one word.
+    ///
+    /// A refusal stops the pass where it is: `progress` and the registers keep
+    /// what the words before it did.
     fn run(
         &mut self,
         size: OcsBlitSize,
-        initial: ChannelPointers,
         memory: &mut dyn DmaMemory,
-        observations: &mut Vec<BlitObservation>,
-    ) -> BlitOutcome {
+        progress: &mut DatapathProgress,
+    ) -> Result<(), BlitRefusal> {
         let descending = self.descending();
         let a_shift = self.a_shift();
         let b_shift = self.b_shift();
@@ -937,10 +956,6 @@ impl Blitter {
         // Exclusive wins when both are set: the manual does not say, and a
         // stated choice with an observation beats a quiet one.
         let exclusive = self.con1 & EFE != 0;
-        let use_a = self.uses(Channel::A);
-        let use_b = self.uses(Channel::B);
-        let use_c = self.uses(Channel::C);
-        let use_d = self.uses(Channel::D);
 
         // Source latches reset; `b_hold` deliberately does not, so a preloaded
         // BLTBDAT constant survives into the blit.
@@ -948,34 +963,17 @@ impl Blitter {
         self.b_old = 0;
 
         let mut pending: Option<(u32, u16)> = None;
-        let mut words_written = 0_u64;
-        let mut zero = true;
-        let mut refused = None;
         let last = size.width() - 1;
 
-        'rows: for _ in 0..size.height() {
+        for _ in 0..size.height() {
             let mut carry = self.con1 & FCI != 0;
             for x in 0..size.width() {
                 // A is recomputed every word, fetched or not. `USEA` gates the
                 // fetch and nothing else, so the masks act either way.
-                let a_raw = if use_a {
-                    match memory.read_dma_word(self.pointers[Channel::A.index()]) {
-                        Some(word) => {
-                            self.adat = word;
-                            word
-                        }
-                        None => {
-                            refused = Some(BlitRefusal::Unmapped {
-                                channel: Channel::A,
-                                address: self.pointers[Channel::A.index()],
-                            });
-                            break 'rows;
-                        }
-                    }
-                } else {
-                    self.adat
-                };
-                let mut a_masked = a_raw;
+                if self.uses(Channel::A) {
+                    self.adat = self.fetch(Channel::A, memory)?;
+                }
+                let mut a_masked = self.adat;
                 if x == 0 {
                     a_masked &= self.first_word_mask;
                 }
@@ -986,42 +984,19 @@ impl Blitter {
                 self.a_old = a_masked;
 
                 // B is a latch. Only a fetch disturbs it.
-                if use_b {
-                    match memory.read_dma_word(self.pointers[Channel::B.index()]) {
-                        Some(word) => {
-                            self.b_hold = shift_word(self.b_old, word, b_shift, descending);
-                            self.b_old = word;
-                            self.bdat = word;
-                        }
-                        None => {
-                            refused = Some(BlitRefusal::Unmapped {
-                                channel: Channel::B,
-                                address: self.pointers[Channel::B.index()],
-                            });
-                            break 'rows;
-                        }
-                    }
+                if self.uses(Channel::B) {
+                    let word = self.fetch(Channel::B, memory)?;
+                    self.b_hold = shift_word(self.b_old, word, b_shift, descending);
+                    self.b_old = word;
+                    self.bdat = word;
                 }
                 let b = self.b_hold;
 
                 // C has no mask and no shifter.
-                let c = if use_c {
-                    match memory.read_dma_word(self.pointers[Channel::C.index()]) {
-                        Some(word) => {
-                            self.cdat = word;
-                            word
-                        }
-                        None => {
-                            refused = Some(BlitRefusal::Unmapped {
-                                channel: Channel::C,
-                                address: self.pointers[Channel::C.index()],
-                            });
-                            break 'rows;
-                        }
-                    }
-                } else {
-                    self.cdat
-                };
+                if self.uses(Channel::C) {
+                    self.cdat = self.fetch(Channel::C, memory)?;
+                }
+                let c = self.cdat;
 
                 let mut d = minterm(minterm_bits, a, b, c);
                 if filling {
@@ -1029,94 +1004,76 @@ impl Blitter {
                 }
                 // Computed whether or not D writes: BZERO is about the
                 // datapath's output, not about the traffic.
-                zero &= d == 0;
+                progress.zero &= d == 0;
 
                 // The queue holds exactly one word: pushing d(n) pops d(n-1),
                 // which is written only now — after the sources of this slot
                 // were read. That one-slot delay is what makes an in-place
                 // scroll behave as the hardware's does rather than smearing.
-                if use_d
-                    && let Some((address, word)) =
-                        pending.replace((self.pointers[Channel::D.index()], d))
+                if self.uses(Channel::D)
+                    && let Some(previous) = pending.replace((self.pointers[Channel::D.index()], d))
                 {
-                    if memory.write_dma_word(address, word).is_none() {
-                        refused = Some(BlitRefusal::Unmapped {
-                            channel: Channel::D,
-                            address,
-                        });
-                        break 'rows;
-                    }
-                    words_written += 1;
+                    progress.write(previous, memory)?;
                 }
 
-                // Advance every enabled channel by one word.
-                for channel in Channel::ALL {
-                    if !self.uses(channel) {
-                        continue;
-                    }
-                    match step(self.pointers[channel.index()], descending) {
-                        Some(next) => self.pointers[channel.index()] = next,
-                        None => {
-                            refused = Some(BlitRefusal::AddressOverflow {
-                                channel,
-                                at: self.pointers[channel.index()],
-                            });
-                            break 'rows;
-                        }
-                    }
-                }
+                self.advance(|pointer, _| step(pointer, descending))?;
             }
-
-            for channel in Channel::ALL {
-                if !self.uses(channel) {
-                    continue;
-                }
-                match apply_modulo(
-                    self.pointers[channel.index()],
-                    self.modulos[channel.index()],
-                    descending,
-                ) {
-                    Some(next) => self.pointers[channel.index()] = next,
-                    None => {
-                        refused = Some(BlitRefusal::AddressOverflow {
-                            channel,
-                            at: self.pointers[channel.index()],
-                        });
-                        break 'rows;
-                    }
-                }
-            }
+            self.advance(|pointer, modulo| apply_modulo(pointer, modulo, descending))?;
         }
 
         // Exactly one word remains in the queue.
-        if refused.is_none()
-            && let Some((address, word)) = pending.take()
-        {
-            if memory.write_dma_word(address, word).is_some() {
-                words_written += 1;
-            } else {
-                refused = Some(BlitRefusal::Unmapped {
-                    channel: Channel::D,
-                    address,
-                });
-            }
+        match pending {
+            Some(word) => progress.write(word, memory),
+            None => Ok(()),
         }
+    }
 
-        let zero = refused.is_none().then_some(zero);
-        if let Some(zero) = zero {
-            self.zero = Some(zero);
+    /// Read the word `channel` points at.
+    fn fetch(&self, channel: Channel, memory: &mut dyn DmaMemory) -> Result<u16, BlitRefusal> {
+        let address = self.pointers[channel.index()];
+        memory
+            .read_dma_word(address)
+            .ok_or(BlitRefusal::Unmapped { channel, address })
+    }
+
+    /// Move every enabled channel's pointer to what `next` makes of it and the
+    /// channel's modulo.
+    fn advance(&mut self, next: impl Fn(u32, i32) -> Option<u32>) -> Result<(), BlitRefusal> {
+        for channel in Channel::ALL {
+            if !self.uses(channel) {
+                continue;
+            }
+            let at = self.pointers[channel.index()];
+            self.pointers[channel.index()] = next(at, self.modulos[channel.index()])
+                .ok_or(BlitRefusal::AddressOverflow { channel, at })?;
         }
-        BlitOutcome {
-            size,
-            datapath_words: size.datapath_words(),
-            words_written,
-            zero,
-            initial_pointers: initial,
-            final_pointers: self.pointers(),
-            dma_assumed: false,
-            observations: std::mem::take(observations),
-            refused,
-        }
+        Ok(())
+    }
+}
+
+/// What the datapath has done so far, kept outside [`Blitter::run`] so a
+/// refusal part-way still reports it.
+struct DatapathProgress {
+    words_written: u64,
+    /// Whether every word so far came out zero.
+    zero: bool,
+}
+
+impl DatapathProgress {
+    /// Write one queued destination word.
+    fn write(
+        &mut self,
+        (address, word): (u32, u16),
+        memory: &mut dyn DmaMemory,
+    ) -> Result<(), BlitRefusal> {
+        memory
+            .write_dma_word(address, word)
+            .ok_or(BlitRefusal::Unmapped {
+                channel: Channel::D,
+                address,
+            })?;
+        self.words_written += 1;
+        Ok(())
     }
 }
 

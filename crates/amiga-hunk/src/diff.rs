@@ -164,31 +164,21 @@ fn relocation_diff(
     index: u32,
 ) -> (Vec<Relocation>, Vec<Relocation>) {
     let key = |relocation: &Relocation| (relocation.source_offset, relocation.target_hunk);
-    let in_a: BTreeSet<(u32, u32)> = a
-        .relocations
-        .iter()
-        .filter(|relocation| relocation.source_hunk == index)
-        .map(key)
-        .collect();
-    let in_b: BTreeSet<(u32, u32)> = b
-        .relocations
-        .iter()
-        .filter(|relocation| relocation.source_hunk == index)
-        .map(key)
-        .collect();
+    let of_hunk = |executable: &Executable| -> Vec<Relocation> {
+        executable
+            .relocations
+            .iter()
+            .filter(|relocation| relocation.source_hunk == index)
+            .copied()
+            .collect()
+    };
+    let mut added = of_hunk(b);
+    let mut removed = of_hunk(a);
+    let in_a: BTreeSet<(u32, u32)> = removed.iter().map(key).collect();
+    let in_b: BTreeSet<(u32, u32)> = added.iter().map(key).collect();
 
-    let mut added: Vec<Relocation> = b
-        .relocations
-        .iter()
-        .filter(|relocation| relocation.source_hunk == index && !in_a.contains(&key(relocation)))
-        .copied()
-        .collect();
-    let mut removed: Vec<Relocation> = a
-        .relocations
-        .iter()
-        .filter(|relocation| relocation.source_hunk == index && !in_b.contains(&key(relocation)))
-        .copied()
-        .collect();
+    added.retain(|relocation| !in_a.contains(&key(relocation)));
+    removed.retain(|relocation| !in_b.contains(&key(relocation)));
     added.sort_by_key(key);
     removed.sort_by_key(key);
     (added, removed)

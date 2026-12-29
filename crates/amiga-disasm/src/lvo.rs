@@ -105,7 +105,7 @@ pub fn is_library_call_mode(mode: AddressingMode) -> bool {
 /// Recognize an instruction as an AmigaOS library call.
 #[must_use]
 pub fn library_call(decoded: &DecodedInstruction) -> Option<LibraryCall> {
-    if !matches!(Isa::from(decoded.instruction.opcode), Isa::Jsr | Isa::Jmp) {
+    if !matches!(decoded.isa(), Isa::Jsr | Isa::Jmp) {
         return None;
     }
     match decoded.instruction.operands {
@@ -461,9 +461,7 @@ fn address_register_destinations(
     image_origin: Option<u32>,
 ) -> Vec<(u8, Option<u32>)> {
     let resolved = match decoded.instruction.operands {
-        Operands::RegisterEffectiveAddress(register, source)
-            if Isa::from(decoded.instruction.opcode) == Isa::Lea =>
-        {
+        Operands::RegisterEffectiveAddress(register, source) if decoded.isa() == Isa::Lea => {
             Some((register, effective_address(source, image_origin)))
         }
         // `MOVEA.L #addr,An` only. Every other source *dereferences* — `MOVEA.L
@@ -537,7 +535,7 @@ fn address_registers_written(decoded: &DecodedInstruction) -> Vec<u8> {
             .into_iter()
             .collect();
     }
-    let isa = Isa::from(decoded.instruction.opcode);
+    let isa = decoded.isa();
     let mut written = BTreeSet::new();
     match decoded.instruction.operands {
         Operands::SizeEffectiveAddressImmediate(_, mode, _) => {
@@ -863,26 +861,8 @@ pub fn infer_library_candidates(
     image_origin: Option<u32>,
     default_a6: Option<Library>,
 ) -> BTreeMap<u32, BTreeMap<Library, Vec<u32>>> {
-    // Bucket per owner in one pass; rescanning all instructions for every
-    // function would be O(functions x instructions) on the hot path.
-    let mut owners = BTreeMap::<u32, BTreeSet<u32>>::new();
-    for decoded in analysis.instructions.values() {
-        for &owner in &decoded.owners {
-            owners.entry(owner).or_default().insert(decoded.address);
-        }
-    }
-    // Successor edges, likewise indexed once rather than rescanned per owner.
-    let mut edges = BTreeMap::<(u32, u32), BTreeSet<u32>>::new();
-    for flow in &analysis.flows {
-        // A call leaves this function; its fall-through edge is recorded
-        // separately and is the one that continues the owner's flow.
-        if flow.kind != FlowKind::Call {
-            edges
-                .entry((flow.owner, flow.site))
-                .or_default()
-                .insert(flow.target);
-        }
-    }
+    let owners = instructions_by_owner(analysis);
+    let edges = local_edges(analysis);
 
     // The address registers a displacement may safely be taken off. A
     // small-data base is established once and never moved; a register the code
@@ -1053,6 +1033,37 @@ fn seed_slots(
         })
         .map(|global| (global.slot.mode(), global.tracked.clone()))
         .collect()
+}
+
+/// The instructions each owner reaches.
+///
+/// Bucketed in one pass; rescanning all instructions for every function would be
+/// O(functions x instructions) on the hot path.
+fn instructions_by_owner(analysis: &ControlFlowAnalysis) -> BTreeMap<u32, BTreeSet<u32>> {
+    let mut owners = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for decoded in analysis.instructions.values() {
+        for &owner in &decoded.owners {
+            owners.entry(owner).or_default().insert(decoded.address);
+        }
+    }
+    owners
+}
+
+/// The successors of each `(owner, site)` inside that owner, likewise indexed
+/// once rather than rescanned per owner.
+fn local_edges(analysis: &ControlFlowAnalysis) -> BTreeMap<(u32, u32), BTreeSet<u32>> {
+    let mut edges = BTreeMap::<(u32, u32), BTreeSet<u32>>::new();
+    for flow in &analysis.flows {
+        // A call leaves this function; its fall-through edge is recorded
+        // separately and is the one that continues the owner's flow.
+        if flow.kind != FlowKind::Call {
+            edges
+                .entry((flow.owner, flow.site))
+                .or_default()
+                .insert(flow.target);
+        }
+    }
+    edges
 }
 
 /// Every resolved callee of each call site, indexed once.
@@ -1266,7 +1277,7 @@ fn walk_owner_state(
             follow_supervisor,
         );
 
-        if returns.accepts(Isa::from(decoded.instruction.opcode)) {
+        if returns.accepts(decoded.isa()) {
             match returned.as_mut() {
                 Some(existing) => {
                     existing.meet(&out);
@@ -1397,7 +1408,7 @@ fn supervisor_callback_exit(
         || analysis.unresolved.iter().any(|flow| flow.owner == target)
         || owned.iter().any(|address| {
             analysis.instructions.get(address).is_some_and(|decoded| {
-                let isa = Isa::from(decoded.instruction.opcode);
+                let isa = decoded.isa();
                 crate::control_flow::is_return(isa) && isa != Isa::Rte
             })
         })
@@ -1405,31 +1416,8 @@ fn supervisor_callback_exit(
         return None;
     }
 
-    let owners = analysis
-        .instructions
-        .values()
-        .flat_map(|decoded| {
-            decoded
-                .owners
-                .iter()
-                .map(move |owner| (*owner, decoded.address))
-        })
-        .fold(
-            BTreeMap::<u32, BTreeSet<u32>>::new(),
-            |mut owners, (owner, address)| {
-                owners.entry(owner).or_default().insert(address);
-                owners
-            },
-        );
-    let mut edges = BTreeMap::<(u32, u32), BTreeSet<u32>>::new();
-    for flow in &analysis.flows {
-        if flow.kind != FlowKind::Call {
-            edges
-                .entry((flow.owner, flow.site))
-                .or_default()
-                .insert(flow.target);
-        }
-    }
+    let owners = instructions_by_owner(&analysis);
+    let edges = local_edges(&analysis);
     let callees = callees_by_site(&analysis);
     let clobbered = call_clobbers(&analysis, &owners, &callees);
     let return_bases = BTreeMap::new();
@@ -1479,7 +1467,7 @@ fn successors(
     // either it fell through to the next instruction, or it stopped here. A
     // return stops; so does control flow the traversal could not resolve,
     // which must not be assumed to continue in a straight line.
-    if crate::control_flow::is_return(Isa::from(decoded.instruction.opcode))
+    if crate::control_flow::is_return(decoded.isa())
         || analysis.unresolved.contains(&UnresolvedFlow {
             owner,
             address: decoded.address,
@@ -1525,6 +1513,17 @@ fn set_open_name(state: &mut LibraryState, register: u8, name: Option<Tracked>) 
     } else {
         state.argument_name = name;
     }
+}
+
+/// Forget everything known about address register `register`, which now holds
+/// a value the tracker cannot follow: the library base it carried, the open name
+/// it pointed at, and the slots read through it.
+fn forget_pointer(state: &mut LibraryState, register: u8) {
+    state.address[usize::from(register)] = None;
+    if register == 0 || register == 1 {
+        set_open_name(state, register, None);
+    }
+    drop_relative_slots(&mut state.slots, register);
 }
 
 /// Forget every slot read through `register`.
@@ -1594,9 +1593,7 @@ fn transfer(
         // other memory. A6 is preserved by convention, which is why a tracked
         // base survives a call and these do not.
         for register in [0, 1] {
-            state.address[register] = None;
-            set_open_name(&mut state, register as u8, None);
-            drop_relative_slots(&mut state.slots, register as u8);
+            forget_pointer(&mut state, register);
         }
         state.d0_result = None;
         return state;
@@ -1612,10 +1609,7 @@ fn is_subroutine_call(decoded: &DecodedInstruction) -> bool {
     if decoded.is_opaque_fallthrough() {
         return false;
     }
-    matches!(
-        Isa::from(decoded.instruction.opcode),
-        Isa::Jsr | Isa::Bsr | Isa::Unknown
-    )
+    matches!(decoded.isa(), Isa::Jsr | Isa::Bsr | Isa::Unknown)
 }
 
 fn update_library_state(
@@ -1626,7 +1620,7 @@ fn update_library_state(
     findings: &mut Findings,
 ) {
     let site = decoded.address;
-    let isa = Isa::from(decoded.instruction.opcode);
+    let isa = decoded.isa();
     let operands = decoded.instruction.operands;
     // Where this instruction leaves each address register pointing, before
     // anything else is decided: a store recorded below is a store into the
@@ -1733,14 +1727,10 @@ fn update_library_state(
             if matches!(direction, Direction::MemoryToRegister) {
                 for register in 0..8u8 {
                     if list & (1 << (8 + u16::from(register))) != 0 {
-                        state.address[usize::from(register)] = None;
-                        if register == 0 || register == 1 {
-                            set_open_name(state, register, None);
-                        }
                         // Restoring a pointer from the stack is the usual way
                         // real code reloads A1, and it names other memory
                         // afterwards.
-                        drop_relative_slots(&mut state.slots, register);
+                        forget_pointer(state, register);
                     }
                     if list & (1 << u16::from(register)) != 0 {
                         invalidate_destination(state, findings, AddressingMode::Drd(register));
@@ -1752,11 +1742,7 @@ fn update_library_state(
         // pointer, so anything read through it named different memory.
         Operands::RegisterSizeEffectiveAddress(register, _, _)
         | Operands::RegisterDisplacement(register, _) => {
-            state.address[usize::from(register)] = None;
-            if register == 0 || register == 1 {
-                set_open_name(state, register, None);
-            }
-            drop_relative_slots(&mut state.slots, register);
+            forget_pointer(state, register);
         }
         _ => {}
     }
@@ -1774,11 +1760,7 @@ fn invalidate_destination(
     match destination {
         AddressingMode::Drd(0) => state.d0_result = None,
         AddressingMode::Ard(register) => {
-            state.address[usize::from(register)] = None;
-            if register == 0 || register == 1 {
-                set_open_name(state, register, None);
-            }
-            drop_relative_slots(&mut state.slots, register);
+            forget_pointer(state, register);
         }
         _ => {}
     }

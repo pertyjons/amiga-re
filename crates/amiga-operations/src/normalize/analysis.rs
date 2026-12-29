@@ -22,13 +22,10 @@ fn validate_code_region(
     expected_sha256: Option<&str>,
 ) -> Result<(), Vec<Diagnostic>> {
     if region != CodeRegion::Hunk && hunk.is_some() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "hunk applies only to the hunk code region",
-            )
-            .at("$.request.arguments.hunk"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.hunk",
+            "hunk applies only to the hunk code region",
+        ));
     }
     if region == CodeRegion::Raw && expected_sha256.is_none() {
         return Err(vec![
@@ -519,13 +516,10 @@ pub(super) fn normalize_hunk_diff(
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedHunkDiff, Vec<Diagnostic>> {
-    let a = normalize_named_source(&arguments.a, "$.request.arguments.a.path")?;
-    let b = normalize_named_source(&arguments.b, "$.request.arguments.b.path")?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let a = normalize_source_at(&arguments.a, "$.request.arguments.a.path")?;
+    let b = normalize_source_at(&arguments.b, "$.request.arguments.b.path")?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     let maximum_entries = normalize_count(
         arguments.maximum_changed_ranges,
         limits.maximum_entries(),
@@ -614,26 +608,12 @@ pub(super) fn hunk_diff_export(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let diff = normalize_hunk_diff(&arguments.diff, limits, diagnostics)?;
-    let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
     let format = arguments.format.unwrap_or_default();
-    let file_name = arguments
-        .file_name
-        .clone()
-        .unwrap_or_else(|| format.default_file_name().to_owned());
-    if DestinationName::parse(&file_name).is_err() || file_name.contains('/') {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestSourceNameInvalid,
-                "file_name must be one relative path component",
-            )
-            .at("$.request.arguments.file_name"),
-        ]);
-    }
+    let (destination, file_name) = normalize_single_file_destination(
+        &arguments.destination,
+        arguments.file_name.as_deref(),
+        format.default_file_name(),
+    )?;
 
     Ok(NormalizedOperation::AnalysisHunkDiffExport(
         NormalizedHunkDiffExport {
@@ -655,13 +635,10 @@ pub(super) fn table_decode(
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
     if arguments.rows == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "rows must be at least 1; a table of no rows is not a question",
-            )
-            .at("$.request.arguments.rows"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.rows",
+            "rows must be at least 1; a table of no rows is not a question",
+        ));
     }
     let maximum_rows = normalize_count(
         arguments.maximum_rows,
@@ -670,11 +647,8 @@ pub(super) fn table_decode(
         "rows",
         diagnostics,
     )?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
 
     let record = normalize_record_layout(
         arguments.layout.as_deref(),
@@ -704,38 +678,29 @@ pub(super) fn table_summarize(
     // A summary of nothing is not a question, and neither is a summary
     // of no rows.
     if arguments.sources.is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "sources must name at least one table",
-            )
-            .at("$.request.arguments.sources"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.sources",
+            "sources must name at least one table",
+        ));
     }
     if arguments.rows == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "rows must be at least 1; a table of no rows is not a question",
-            )
-            .at("$.request.arguments.rows"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.rows",
+            "rows must be at least 1; a table of no rows is not a question",
+        ));
     }
     // The cap on how many tables one request may compare is the shared
     // entry cap: each is a whole source read into memory, and the
     // comparison is over all of them at once.
     if arguments.sources.len() > limits.maximum_entries() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "sources names {} tables; this context compares at most {}",
-                    arguments.sources.len(),
-                    limits.maximum_entries()
-                ),
-            )
-            .at("$.request.arguments.sources"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.sources",
+            format!(
+                "sources names {} tables; this context compares at most {}",
+                arguments.sources.len(),
+                limits.maximum_entries()
+            ),
+        ));
     }
     let mut sources = Vec::with_capacity(arguments.sources.len());
     for source in &arguments.sources {
@@ -762,11 +727,8 @@ pub(super) fn table_summarize(
         "differences",
         diagnostics,
     )?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     let record = normalize_record_layout(
         arguments.layout.as_deref(),
         arguments.type_id.as_deref(),
@@ -797,14 +759,11 @@ pub(super) fn strings_scan(
         .minimum_length
         .unwrap_or(amiga_core::strings::DEFAULT_MIN_LENGTH);
     if minimum_length == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "minimum_length must be at least 1; a run of zero characters is \
-                 every position in the file",
-            )
-            .at("$.request.arguments.minimum_length"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.minimum_length",
+            "minimum_length must be at least 1; a run of zero characters is \
+             every position in the file",
+        ));
     }
     Ok(NormalizedOperation::AnalysisStringsScan(
         NormalizedStringsScan {
@@ -821,7 +780,7 @@ pub(super) fn strings_scan(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -841,7 +800,7 @@ pub(super) fn address_resolve(
             anchor: match &arguments.anchor {
                 None => None,
                 Some(anchor) => Some(NormalizedHunkAnchor {
-                    source: normalize_named_source(
+                    source: normalize_source_at(
                         &anchor.source,
                         "$.request.arguments.anchor.source.path",
                     )?,
@@ -850,7 +809,7 @@ pub(super) fn address_resolve(
             },
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -868,24 +827,18 @@ pub(super) fn pointers_scan(
     // before a source is opened: the answer would be noise wearing the
     // shape of a result.
     if arguments.word_scale == Some(0) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "word_scale must be at least 1; a scale of zero decodes every word \
-                 to the origin",
-            )
-            .at("$.request.arguments.word_scale"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.word_scale",
+            "word_scale must be at least 1; a scale of zero decodes every word \
+             to the origin",
+        ));
     }
     if arguments.minimum_entries == Some(0) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "minimum_entries must be at least 1; a run of zero entries is every \
-                 position in the hunk",
-            )
-            .at("$.request.arguments.minimum_entries"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.minimum_entries",
+            "minimum_entries must be at least 1; a run of zero entries is every \
+             position in the hunk",
+        ));
     }
     Ok(NormalizedOperation::AnalysisPointersScan(
         NormalizedPointerScan {
@@ -919,7 +872,7 @@ pub(super) fn pointers_scan(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -933,13 +886,10 @@ pub(super) fn code_disassemble(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     if arguments.region == CodeRegion::BootBlock {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "analysis.code.disassemble accepts hunk or raw code, not a boot block",
-            )
-            .at("$.request.arguments.region"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.region",
+            "analysis.code.disassemble accepts hunk or raw code, not a boot block",
+        ));
     }
     validate_code_region(
         arguments.region,
@@ -952,24 +902,18 @@ pub(super) fn code_disassemble(
     // argument rather than the sweep.
     let start = arguments.start.unwrap_or(0);
     if !start.is_multiple_of(2) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("start {start:#x} is odd; an instruction begins on a word boundary"),
-            )
-            .at("$.request.arguments.start"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.start",
+            format!("start {start:#x} is odd; an instruction begins on a word boundary"),
+        ));
     }
     if let Some(end) = arguments.end
         && end < start
     {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("end {end:#x} is below start {start:#x}"),
-            )
-            .at("$.request.arguments.end"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.end",
+            format!("end {end:#x} is below start {start:#x}"),
+        ));
     }
     let entries = default_entries(&arguments.entries);
     Ok(NormalizedOperation::AnalysisCodeDisassemble(
@@ -999,7 +943,7 @@ pub(super) fn code_disassemble(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1029,7 +973,7 @@ pub(super) fn address_references(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1065,11 +1009,27 @@ pub(super) fn code_callgraph(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
     ))
+}
+
+/// The address register globals are reached through, or the default.
+///
+/// A0-A7 is the whole address-register file; anything else names no register,
+/// and a scan through it would report nothing for a reason the caller could not
+/// see.
+fn normalize_base_register(requested: Option<u8>) -> Result<u8, Vec<Diagnostic>> {
+    let base_register = requested.unwrap_or(DEFAULT_BASE_REGISTER);
+    if base_register > 7 {
+        return Err(out_of_range(
+            "$.request.arguments.base_register",
+            format!("base_register {base_register} is not an address register (A0-A7)"),
+        ));
+    }
+    Ok(base_register)
 }
 
 /// Fill in what an `analysis.code.facts` request left unsaid.
@@ -1078,16 +1038,7 @@ pub(super) fn code_facts(
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
-    let base_register = arguments.base_register.unwrap_or(DEFAULT_BASE_REGISTER);
-    if base_register > 7 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("base_register {base_register} is not an address register (A0-A7)"),
-            )
-            .at("$.request.arguments.base_register"),
-        ]);
-    }
+    let base_register = normalize_base_register(arguments.base_register)?;
     validate_code_region(
         arguments.region,
         arguments.hunk,
@@ -1120,7 +1071,7 @@ pub(super) fn code_facts(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1133,19 +1084,7 @@ pub(super) fn code_globals(
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
-    let base_register = arguments.base_register.unwrap_or(DEFAULT_BASE_REGISTER);
-    // A0-A7 is the whole address-register file; anything else names no
-    // register, and a scan through it would report nothing for a reason
-    // the caller could not see.
-    if base_register > 7 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("base_register {base_register} is not an address register (A0-A7)"),
-            )
-            .at("$.request.arguments.base_register"),
-        ]);
-    }
+    let base_register = normalize_base_register(arguments.base_register)?;
     Ok(NormalizedOperation::AnalysisCodeGlobals(
         NormalizedCodeGlobals {
             source: normalize_source(&arguments.source)?,
@@ -1163,7 +1102,7 @@ pub(super) fn code_globals(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1191,7 +1130,7 @@ pub(super) fn code_fixed_point(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1215,7 +1154,7 @@ pub(super) fn hunk_list(
         )?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     }))
@@ -1232,7 +1171,7 @@ pub(super) fn hunk_normalize(
             source: normalize_source(&arguments.source)?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1249,7 +1188,7 @@ pub(super) fn hunk_normalize_export(
         source: normalize_source(&arguments.normalize.source)?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.normalize.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     };
@@ -1365,26 +1304,20 @@ pub(super) fn state_snapshot(
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let project = super::normalize_project(envelope.project.as_ref())?;
     if arguments.regions.is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a snapshot needs at least one region of memory; one with none would \
-                 report every variable as unreadable",
-            )
-            .at("$.request.arguments.regions"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.regions",
+            "a snapshot needs at least one region of memory; one with none would \
+             report every variable as unreadable",
+        ));
     }
     let mut regions = Vec::with_capacity(arguments.regions.len());
     for (index, region) in arguments.regions.iter().enumerate() {
         let at = |field: &str| format!("$.request.arguments.regions[{index}].{field}");
         if region.length == Some(0) {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "a region must cover at least one byte",
-                )
-                .at(at("length")),
-            ]);
+            return Err(out_of_range(
+                at("length"),
+                "a region must cover at least one byte",
+            ));
         }
         if let Some(sha256) = &region.sha256
             && (sha256.len() != 64
@@ -1392,17 +1325,14 @@ pub(super) fn state_snapshot(
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
         {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "a pinned region states a 64-character lowercase hex SHA-256",
-                )
-                .at(at("sha256")),
-            ]);
+            return Err(out_of_range(
+                at("sha256"),
+                "a pinned region states a 64-character lowercase hex SHA-256",
+            ));
         }
         regions.push(NormalizedStateRegion {
             address: region.address,
-            source: normalize_named_source(&region.source, "$.request.arguments.regions")?,
+            source: normalize_source_at(&region.source, "$.request.arguments.regions")?,
             sha256: region.sha256.clone(),
             offset: region.offset.unwrap_or(0),
             length: region.length,
@@ -1424,7 +1354,7 @@ pub(super) fn state_snapshot(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1438,18 +1368,15 @@ pub(super) fn state_compare(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     if arguments.snapshots.len() < 2 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a comparison needs at least two snapshots; one compared against nothing \
-                 has no answer",
-            )
-            .at("$.request.arguments.snapshots"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.snapshots",
+            "a comparison needs at least two snapshots; one compared against nothing \
+             has no answer",
+        ));
     }
     let mut snapshots = Vec::with_capacity(arguments.snapshots.len());
     for snapshot in &arguments.snapshots {
-        snapshots.push(normalize_named_source(
+        snapshots.push(normalize_source_at(
             snapshot,
             "$.request.arguments.snapshots",
         )?);
@@ -1462,7 +1389,7 @@ pub(super) fn state_compare(
                 .unwrap_or(DEFAULT_REPORTED_STATE_DIFFERENCES),
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },

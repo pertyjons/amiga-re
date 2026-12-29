@@ -71,13 +71,11 @@ pub(crate) fn compare_images(a: &Path, b: &Path, request: &CompareRequest<'_>) -
     let comparison = match request.output {
         None => {
             let context = amiga_operations::ExecutionContext::new(&sources);
-            let outcome = amiga_operations::Router::execute(
-                &amiga_operations::RequestEnvelope::read(
-                    amiga_operations::OperationRequestDocument::GraphicsBitmapCompare(arguments),
-                ),
+            let outcome = execute(
+                amiga_operations::OperationRequestDocument::GraphicsBitmapCompare(arguments),
                 &context,
-            );
-            fail_on_errors(&outcome).context("failed to compare the images")?;
+            )
+            .context("failed to compare the images")?;
             let comparison = outcome
                 .graphics_bitmap_compare()
                 .context("the comparison returned no result")?
@@ -100,21 +98,12 @@ pub(crate) fn compare_images(a: &Path, b: &Path, request: &CompareRequest<'_>) -
                 ),
                 &context,
                 "comparison",
-                |outcome| {
-                    outcome
-                        .graphics_bitmap_compare_export()
-                        .map(|export| export.plan.plan_sha256.clone())
-                },
+                |outcome| Some(&outcome.graphics_bitmap_compare_export()?.plan),
             )?;
             let export = committed
                 .graphics_bitmap_compare_export()
                 .context("the comparison export returned no result")?;
-            eprintln!(
-                "Wrote {} file(s) to {}",
-                export.plan.files.len(),
-                path.display()
-            );
-            eprintln!("Plan SHA-256: {}", export.plan.plan_sha256);
+            report_written(&export.plan, path);
             print_warnings(&committed);
             export.comparison.clone()
         }
@@ -176,8 +165,7 @@ fn split_under(path: &Path, base: Option<&PathBuf>) -> Result<(PathBuf, String)>
     let resolved = resolved
         .canonicalize()
         .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let (root, name) = split_source(&resolved)?;
     if let Some(base) = base
         && *base != root
     {

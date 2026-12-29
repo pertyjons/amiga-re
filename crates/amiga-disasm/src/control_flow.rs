@@ -74,6 +74,11 @@ impl OperandRole {
 }
 
 impl DecodedInstruction {
+    /// The decoded mnemonic.
+    pub(crate) fn isa(&self) -> Isa {
+        Isa::from(self.instruction.opcode)
+    }
+
     /// Render this instruction, including the small set of later-family
     /// instructions the pinned MC68000 decoder deliberately does not name.
     #[must_use]
@@ -217,6 +222,22 @@ pub struct ControlFlowAnalysis {
 }
 
 impl ControlFlowAnalysis {
+    /// The analysis before anything has been walked: the entries and what the
+    /// caller knows about addressing, and nothing found.
+    fn unwalked(entries: &[u32], options: &FlowOptions) -> Self {
+        Self {
+            instructions: BTreeMap::new(),
+            functions: entries.iter().copied().collect(),
+            calls: BTreeSet::new(),
+            flows: BTreeSet::new(),
+            unresolved: BTreeSet::new(),
+            library_calls: BTreeSet::new(),
+            external: BTreeSet::new(),
+            relocations: options.relocations.clone(),
+            rebase: options.rebase,
+        }
+    }
+
     /// The relocation index used to traverse this image, when one was
     /// supplied.
     #[must_use]
@@ -587,19 +608,8 @@ pub fn analyze_entries_with(
     options: &FlowOptions,
 ) -> ControlFlowAnalysis {
     // One implementation, run with a signal that never fires.
-    analyze_entries_cancellable(code, entries, options, &amiga_core::Never).unwrap_or_else(
-        |amiga_core::Cancelled| ControlFlowAnalysis {
-            instructions: BTreeMap::new(),
-            functions: entries.iter().copied().collect(),
-            calls: BTreeSet::new(),
-            flows: BTreeSet::new(),
-            unresolved: BTreeSet::new(),
-            library_calls: BTreeSet::new(),
-            external: BTreeSet::new(),
-            relocations: options.relocations.clone(),
-            rebase: options.rebase,
-        },
-    )
+    analyze_entries_cancellable(code, entries, options, &amiga_core::Never)
+        .unwrap_or_else(|amiga_core::Cancelled| ControlFlowAnalysis::unwalked(entries, options))
 }
 
 /// [`analyze_entries_with`], stopping between queue items when `cancel` fires.
@@ -656,7 +666,7 @@ fn analyze_with_data_tables(
                 analysis
                     .instructions
                     .get(site)
-                    .is_some_and(|decoded| Isa::from(decoded.instruction.opcode) == Isa::Jmp)
+                    .is_some_and(|decoded| decoded.isa() == Isa::Jmp)
             })
             .collect();
         if tables.is_empty() && candidates.is_empty() {
@@ -695,17 +705,7 @@ fn analyze_entries_once(
     tables: &BTreeMap<u32, Vec<u32>>,
     cancel: &impl amiga_core::Cancel,
 ) -> amiga_core::Cancellable<ControlFlowAnalysis> {
-    let mut analysis = ControlFlowAnalysis {
-        instructions: BTreeMap::new(),
-        functions: entries.iter().copied().collect(),
-        calls: BTreeSet::new(),
-        flows: BTreeSet::new(),
-        unresolved: BTreeSet::new(),
-        library_calls: BTreeSet::new(),
-        external: BTreeSet::new(),
-        relocations: options.relocations.clone(),
-        rebase: options.rebase,
-    };
+    let mut analysis = ControlFlowAnalysis::unwalked(entries, options);
     let mut queue = entries
         .iter()
         .map(|entry| (*entry, *entry))
@@ -744,9 +744,7 @@ fn analyze_entries_once(
                 Some((end, opcode, operands, true)) => (end, opcode, operands),
                 None => {
                     let Some(decoded) = decode(code, address, owner) else {
-                        analysis
-                            .unresolved
-                            .insert(UnresolvedFlow { owner, address });
+                        mark_unresolved(&mut analysis, owner, address);
                         break;
                     };
                     let known = (
@@ -770,9 +768,7 @@ fn analyze_entries_once(
                 .get(&address)
                 .is_some_and(DecodedInstruction::is_opaque_fallthrough);
             if isa == Isa::Unknown && !opaque_fallthrough {
-                analysis
-                    .unresolved
-                    .insert(UnresolvedFlow { owner, address });
+                mark_unresolved(&mut analysis, owner, address);
                 break;
             }
             if is_return(isa) {
@@ -782,9 +778,7 @@ fn analyze_entries_once(
                 let (Operands::Displacement(displacement)
                 | Operands::ConditionDisplacement(_, displacement)) = operands
                 else {
-                    analysis
-                        .unresolved
-                        .insert(UnresolvedFlow { owner, address });
+                    mark_unresolved(&mut analysis, owner, address);
                     break;
                 };
                 let target = relative_target(address, displacement);
@@ -794,8 +788,7 @@ fn analyze_entries_once(
                     address = end;
                     continue;
                 }
-                add_flow(&mut analysis, owner, address, target, FlowKind::Branch);
-                enqueue_valid(code, &mut queue, target, owner);
+                add_branch(code, &mut analysis, &mut queue, owner, address, target);
                 if isa == Isa::Bra {
                     break;
                 }
@@ -806,12 +799,9 @@ fn analyze_entries_once(
             if isa == Isa::Dbcc {
                 if let Operands::ConditionRegisterDisplacement(_, _, displacement) = operands {
                     let target = relative_target(address, displacement);
-                    add_flow(&mut analysis, owner, address, target, FlowKind::Branch);
-                    enqueue_valid(code, &mut queue, target, owner);
+                    add_branch(code, &mut analysis, &mut queue, owner, address, target);
                 } else {
-                    analysis
-                        .unresolved
-                        .insert(UnresolvedFlow { owner, address });
+                    mark_unresolved(&mut analysis, owner, address);
                 }
                 add_flow(&mut analysis, owner, address, end, FlowKind::Fallthrough);
                 address = end;
@@ -839,9 +829,7 @@ fn analyze_entries_once(
                             analysis.library_calls.insert(address);
                         }
                         DirectTarget::Unresolved => {
-                            analysis
-                                .unresolved
-                                .insert(UnresolvedFlow { owner, address });
+                            mark_unresolved(&mut analysis, owner, address);
                         }
                     }
                 }
@@ -862,13 +850,11 @@ fn analyze_entries_once(
                         |targets| DirectTarget::Table(targets.clone()),
                     ) {
                         DirectTarget::Offset(target) => {
-                            add_flow(&mut analysis, owner, address, target, FlowKind::Branch);
-                            enqueue_valid(code, &mut queue, target, owner);
+                            add_branch(code, &mut analysis, &mut queue, owner, address, target);
                         }
                         DirectTarget::Table(targets) => {
                             for target in targets {
-                                add_flow(&mut analysis, owner, address, target, FlowKind::Branch);
-                                enqueue_valid(code, &mut queue, target, owner);
+                                add_branch(code, &mut analysis, &mut queue, owner, address, target);
                             }
                         }
                         DirectTarget::External(relocation) => {
@@ -882,9 +868,7 @@ fn analyze_entries_once(
                             analysis.library_calls.insert(address);
                         }
                         DirectTarget::Unresolved => {
-                            analysis
-                                .unresolved
-                                .insert(UnresolvedFlow { owner, address });
+                            mark_unresolved(&mut analysis, owner, address);
                         }
                     }
                 }
@@ -962,7 +946,7 @@ fn reaches_ordinary_return(
         let Some(instruction) = analysis.instructions.get(&address) else {
             continue;
         };
-        if is_return(Isa::from(instruction.instruction.opcode)) {
+        if is_return(instruction.isa()) {
             return true;
         }
         for flow in flow_index
@@ -983,7 +967,7 @@ fn reaches_ordinary_return(
 
 fn direct_jump_at(analysis: &ControlFlowAnalysis, site: u32) -> bool {
     analysis.instructions.get(&site).is_some_and(|decoded| {
-        Isa::from(decoded.instruction.opcode) == Isa::Jmp
+        decoded.isa() == Isa::Jmp
             && matches!(
                 decoded.instruction.operands,
                 Operands::EffectiveAddress(AddressingMode::AbsLong(_) | AddressingMode::Pciwd(..))
@@ -1013,7 +997,7 @@ fn routine_entry_evidence(analysis: &ControlFlowAnalysis, target: u32) -> bool {
     let Some(first) = analysis.instructions.get(&target) else {
         return false;
     };
-    let isa = Isa::from(first.instruction.opcode);
+    let isa = first.isa();
     let prologue = match first.instruction.operands {
         Operands::RegisterDisplacement(_, _) => isa == Isa::Link,
         Operands::DirectionSizeEffectiveAddressList(
@@ -1041,9 +1025,7 @@ fn routine_entry_evidence(analysis: &ControlFlowAnalysis, target: u32) -> bool {
             .instructions
             .range(..target)
             .next_back()
-            .is_some_and(|(_, previous)| {
-                previous.end == target && is_return(Isa::from(previous.instruction.opcode))
-            })
+            .is_some_and(|(_, previous)| previous.end == target && is_return(previous.isa()))
 }
 
 fn decode(code: &[u8], address: u32, owner: u32) -> Option<DecodedInstruction> {
@@ -1147,10 +1129,25 @@ fn add_flow(
     });
 }
 
-fn enqueue_valid(code: &[u8], queue: &mut VecDeque<(u32, u32)>, address: u32, owner: u32) {
-    if valid_address(code, address) {
-        queue.push_back((address, owner));
+/// Record a branch within `owner`, and queue its target if it can be walked.
+fn add_branch(
+    code: &[u8],
+    analysis: &mut ControlFlowAnalysis,
+    queue: &mut VecDeque<(u32, u32)>,
+    owner: u32,
+    site: u32,
+    target: u32,
+) {
+    add_flow(analysis, owner, site, target, FlowKind::Branch);
+    if valid_address(code, target) {
+        queue.push_back((target, owner));
     }
+}
+
+fn mark_unresolved(analysis: &mut ControlFlowAnalysis, owner: u32, address: u32) {
+    analysis
+        .unresolved
+        .insert(UnresolvedFlow { owner, address });
 }
 
 fn valid_address(code: &[u8], address: u32) -> bool {

@@ -313,17 +313,11 @@ impl ExtractionPlan {
         manifest_name: &str,
         manifest: &[u8],
     ) -> Result<Vec<String>> {
-        let mut written = Vec::with_capacity(self.files.len().saturating_add(1));
         // Validated for every file before anything is written, so a malformed
         // plan cannot leave half an import behind.
         for planned in &self.files {
             let destination = output.join(&planned.path);
-            for ancestor in destination.ancestors() {
-                if ancestor.as_os_str().is_empty() || !ancestor.exists() {
-                    continue;
-                }
-                reject_symlink(ancestor)?;
-            }
+            reject_symlinked_ancestors(&destination)?;
             if destination.exists() {
                 if !destination.is_file() {
                     return Err(invalid(format!(
@@ -332,10 +326,7 @@ impl ExtractionPlan {
                     )));
                 }
                 if !force {
-                    return Err(invalid(format!(
-                        "output {} already exists; enable force to replace it",
-                        destination.display()
-                    )));
+                    return Err(already_exists(&destination));
                 }
             }
         }
@@ -344,17 +335,9 @@ impl ExtractionPlan {
         // put there — losing it would leave the imported documents
         // indistinguishable from hand-written ones.
         let manifest_path = output.join(manifest_name);
-        for ancestor in manifest_path.ancestors() {
-            if ancestor.as_os_str().is_empty() || !ancestor.exists() {
-                continue;
-            }
-            reject_symlink(ancestor)?;
-        }
+        reject_symlinked_ancestors(&manifest_path)?;
         if manifest_path.exists() && !force {
-            return Err(invalid(format!(
-                "output {} already exists; enable force to replace it",
-                manifest_path.display()
-            )));
+            return Err(already_exists(&manifest_path));
         }
 
         // Staged whole and installed with renames, so a disk that fills up
@@ -372,8 +355,10 @@ impl ExtractionPlan {
         let installed = staged
             .install()
             .map_err(|source| ExtractionError::Install { source })?;
-        written.extend(installed.iter().map(|path| path.display().to_string()));
-        Ok(written)
+        Ok(installed
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect())
     }
 
     pub fn commit_file(&self, output: &Path, force: bool, manifest: &[u8]) -> Result<Vec<String>> {
@@ -395,20 +380,12 @@ impl ExtractionPlan {
             .ok_or_else(|| invalid("a single-file output needs a UTF-8 file name"))?;
         // Every existing ancestor, so a link somewhere above the file cannot
         // redirect the write out of the directory the caller named.
-        for ancestor in output.ancestors() {
-            if ancestor.as_os_str().is_empty() || !ancestor.exists() {
-                continue;
-            }
-            reject_symlink(ancestor)?;
-        }
+        reject_symlinked_ancestors(output)?;
 
         let manifest_path = parent.join(format!("{name}{MANIFEST_SUFFIX}"));
         if output.exists() {
             if !force {
-                return Err(invalid(format!(
-                    "output {} already exists; enable force to replace it",
-                    output.display()
-                )));
+                return Err(already_exists(output));
             }
             // The provenance check, at the granularity the caller chose: this
             // toolkit will replace a file it can see it wrote, and refuse one it
@@ -484,18 +461,10 @@ impl ExtractionPlan {
         if output.as_os_str().is_empty() {
             return Err(invalid("extraction output path is empty"));
         }
-        for ancestor in output.ancestors() {
-            if ancestor.as_os_str().is_empty() || !ancestor.exists() {
-                continue;
-            }
-            reject_symlink(ancestor)?;
-        }
+        reject_symlinked_ancestors(output)?;
         if output.exists() {
             if !force {
-                return Err(invalid(format!(
-                    "output {} already exists; enable force to replace it",
-                    output.display()
-                )));
+                return Err(already_exists(output));
             }
             preflight_previous(output, manifest_name)?;
         }
@@ -518,6 +487,25 @@ impl ExtractionPlan {
             .map_err(|source| io("write", &manifest_path, source))?;
         Ok(())
     }
+}
+
+fn already_exists(output: &Path) -> ExtractionError {
+    invalid(format!(
+        "output {} already exists; enable force to replace it",
+        output.display()
+    ))
+}
+
+/// Refuse `path` when it or any directory above it resolves through a symbolic
+/// link. Components that do not exist yet are skipped.
+fn reject_symlinked_ancestors(path: &Path) -> Result<()> {
+    for ancestor in path.ancestors() {
+        if ancestor.as_os_str().is_empty() || !ancestor.exists() {
+            continue;
+        }
+        reject_symlink(ancestor)?;
+    }
+    Ok(())
 }
 
 fn validate_relative(path: &Path) -> Result<()> {

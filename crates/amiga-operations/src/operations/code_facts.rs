@@ -22,19 +22,15 @@
 //! both: an annotated listing walks instructions and hangs facts off them. One
 //! request, so the two cannot come from different traversals.
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
-
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedCodeFacts;
 use crate::protocol::Status;
-use crate::request::{CodeRegion, OperationName};
-use crate::response::{
-    CodeFactsResult, DisassembledInstruction, OperationOutcome, OperationResult, SourcePin,
-};
-use crate::source::SourceError;
+use crate::request::CodeRegion;
+use crate::response::{CodeFactsResult, DisassembledInstruction, OperationResult, SourcePin};
+use std::collections::BTreeMap;
 
 /// One relocation patching the analyzed hunk, with its stored pointer read.
 struct PatchedRelocation {
@@ -44,61 +40,23 @@ struct PatchedRelocation {
     target_offset: Option<u32>,
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
-
 pub(crate) fn run(
     request: &NormalizedCodeFacts,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisCodeFacts,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    if let Err(diagnostic) = super::code::verify_pin(&source, request.expected_sha256.as_deref()) {
-        diagnostics.push(diagnostic);
-        return outcome(Status::Error, diagnostics, None);
-    }
+    super::code::verify_pin(&source, request.expected_sha256.as_deref())?;
 
     // The two regions differ in where the code is and what the machine hands
     // the code on entry — not in what a fact is.
     let (code, code_offset, hunk, relocations, patched, default_library) = match request.region {
         CodeRegion::BootBlock => {
-            let boot = match amiga_adf::Bootblock::parse(source.bytes()) {
-                Ok(boot) => boot,
-                Err(error) => {
-                    diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::ContainerAdfUnreadable,
-                        error.to_string(),
-                    ));
-                    return outcome(Status::Error, diagnostics, None);
-                }
-            };
+            let boot = amiga_adf::Bootblock::parse(source.bytes()).map_err(|error| {
+                Diagnostic::error(DiagnosticCode::ContainerAdfUnreadable, error.to_string())
+            })?;
             (
                 boot.boot_code().to_vec(),
                 amiga_adf::Bootblock::CODE_OFFSET as u64,
@@ -115,14 +73,7 @@ pub(crate) fn run(
             )
         }
         CodeRegion::Hunk => {
-            let located = match super::code::locate(source.bytes(), request.hunk, &request.entries)
-            {
-                Ok(located) => located,
-                Err(diagnostic) => {
-                    diagnostics.push(diagnostic);
-                    return outcome(Status::Error, diagnostics, None);
-                }
-            };
+            let located = super::code::locate(source.bytes(), request.hunk, &request.entries)?;
             let file_offset = located
                 .executable
                 .segment(request.hunk)
@@ -166,11 +117,7 @@ pub(crate) fn run(
             )
         }
         CodeRegion::Raw => {
-            if let Err(diagnostic) = super::code::raw_code_length(source.bytes(), &request.entries)
-            {
-                diagnostics.push(diagnostic);
-                return outcome(Status::Error, diagnostics, None);
-            }
+            super::code::raw_code_length(source.bytes(), &request.entries)?;
             (
                 source.bytes().to_vec(),
                 0,
@@ -199,14 +146,11 @@ pub(crate) fn run(
         BTreeMap::new();
     for vector in &request.library_vectors {
         let Some(library) = amiga_disasm::Library::from_name(&vector.library) else {
-            diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("{:?} does not name a library", vector.library),
-                )
-                .at("$.request.arguments.library_vectors"),
-            );
-            return outcome(Status::Error, diagnostics, None);
+            return Err(Diagnostic::error(
+                DiagnosticCode::RequestArgumentOutOfRange,
+                format!("{:?} does not name a library", vector.library),
+            )
+            .at("$.request.arguments.library_vectors"));
         };
         lvo_names.entry(library).or_default().insert(
             vector.lvo,
@@ -230,22 +174,18 @@ pub(crate) fn run(
             },
         );
     }
-    let default_a6 = match &default_library {
-        None => None,
-        Some(name) => match amiga_disasm::Library::from_name(name) {
-            Some(library) => Some(library),
-            None => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!("{name:?} does not name a library"),
-                    )
-                    .at("$.request.arguments.default_library"),
-                );
-                return outcome(Status::Error, diagnostics, None);
-            }
-        },
-    };
+    let default_a6 = default_library
+        .as_deref()
+        .map(|name| {
+            amiga_disasm::Library::from_name(name).ok_or_else(|| {
+                Diagnostic::error(
+                    DiagnosticCode::RequestArgumentOutOfRange,
+                    format!("{name:?} does not name a library"),
+                )
+                .at("$.request.arguments.default_library")
+            })
+        })
+        .transpose()?;
 
     let collect_options = amiga_disasm::CollectOptions {
         image_origin: request.origin,
@@ -332,10 +272,7 @@ pub(crate) fn run(
 
     let address_of = |offset: u32| request.origin.and_then(|origin| origin.checked_add(offset));
     let result = CodeFactsResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         region: request.region,
         hunk,
         code_offset,
@@ -362,9 +299,8 @@ pub(crate) fn run(
         instruction_total: instruction_total as u64,
         instructions_truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisCodeFacts(result)),
-    )
+    ))
 }

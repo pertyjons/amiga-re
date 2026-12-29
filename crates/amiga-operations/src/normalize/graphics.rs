@@ -218,19 +218,13 @@ pub(super) fn normalize_palette(
 ) -> Result<NormalizedPalette, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
     if !(1..=256).contains(&arguments.count) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("count must be between 1 and 256; got {}", arguments.count),
-            )
-            .at("$.request.arguments.count"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.count",
+            format!("count must be between 1 and 256; got {}", arguments.count),
+        ));
     }
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     Ok(NormalizedPalette {
         source,
         offset: arguments.offset.unwrap_or(0),
@@ -250,11 +244,7 @@ pub(super) fn normalize_bitmap_decode(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedBitmapDecode, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
-    let input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let input_bytes = normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     let output_pixels = normalize_count(
         arguments.maximum_output_pixels,
         limits.maximum_output_pixels(),
@@ -269,10 +259,10 @@ pub(super) fn normalize_bitmap_decode(
     // widest an Amiga display or a bitplane count can be; beyond them
     // the arguments cannot describe real planar data.
     let refuse = |field: &str, message: String| {
-        Err(vec![
-            Diagnostic::error(DiagnosticCode::RequestArgumentOutOfRange, message)
-                .at(format!("$.request.arguments.{field}")),
-        ])
+        Err(out_of_range(
+            format!("$.request.arguments.{field}"),
+            message,
+        ))
     };
     if arguments.width == 0 || arguments.width > MAX_BITMAP_EXTENT {
         return refuse(
@@ -345,28 +335,11 @@ pub(super) fn bitmap_export(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let decode = normalize_bitmap_decode(&arguments.decode, limits, diagnostics)?;
-    let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
-    // The file name is a single component under the destination, so it
-    // goes through the same path rules: an export must not be able to
-    // write beside its destination, let alone outside it.
-    let file_name = arguments
-        .file_name
-        .clone()
-        .unwrap_or_else(|| DEFAULT_EXPORT_FILE_NAME.to_owned());
-    if DestinationName::parse(&file_name).is_err() || file_name.contains('/') {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestSourceNameInvalid,
-                "file_name must be one relative path component",
-            )
-            .at("$.request.arguments.file_name"),
-        ]);
-    }
+    let (destination, file_name) = normalize_single_file_destination(
+        &arguments.destination,
+        arguments.file_name.as_deref(),
+        DEFAULT_EXPORT_FILE_NAME,
+    )?;
 
     Ok(NormalizedOperation::GraphicsBitmapExport(
         NormalizedBitmapExport {
@@ -392,14 +365,11 @@ pub(super) fn palette_scan(
     // one is any word whose high nibble happens to be zero — which is
     // one in sixteen of all bytes. Neither is a table.
     if minimum_colours < 2 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "minimum_colours must be at least 2; a single $0RGB word is one byte \
-                 pair in sixteen and not a table",
-            )
-            .at("$.request.arguments.minimum_colours"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.minimum_colours",
+            "minimum_colours must be at least 2; a single $0RGB word is one byte \
+             pair in sixteen and not a table",
+        ));
     }
     Ok(NormalizedOperation::GraphicsPaletteScan(
         NormalizedPaletteScan {
@@ -414,7 +384,7 @@ pub(super) fn palette_scan(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -432,7 +402,7 @@ pub(super) fn ilbm_decode(
             source: normalize_source(&arguments.source)?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -450,13 +420,10 @@ pub(super) fn bitmap_detect(
     // would score the same — which is the one thing the map exists to
     // stop happening.
     if block == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "block must be at least 1; entropy over no bytes is undefined",
-            )
-            .at("$.request.arguments.block"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.block",
+            "block must be at least 1; entropy over no bytes is undefined",
+        ));
     }
     Ok(NormalizedOperation::GraphicsBitmapDetect(
         NormalizedBitmapDetect {
@@ -481,7 +448,7 @@ pub(super) fn bitmap_detect(
             )?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -514,13 +481,10 @@ pub(super) fn palette_export(
     let block = arguments.block.unwrap_or(DEFAULT_SWATCH_BLOCK);
     let columns = arguments.columns.unwrap_or(DEFAULT_SWATCH_COLUMNS);
     if block == 0 || columns == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "block and columns must both be at least 1",
-            )
-            .at("$.request.arguments.block"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.block",
+            "block and columns must both be at least 1",
+        ));
     }
     Ok(NormalizedOperation::GraphicsPaletteExport(
         NormalizedPaletteExport {
@@ -643,31 +607,25 @@ fn normalize_compared_bitmap(
 ) -> Result<NormalizedComparedBitmap, Vec<Diagnostic>> {
     let at = |field: &str| format!("$.request.arguments.{side}.{field}");
     if bitmap.width == 0 || bitmap.height == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "an image compared must be at least one pixel each way",
-            )
-            .at(at("width")),
-        ]);
+        return Err(out_of_range(
+            at("width"),
+            "an image compared must be at least one pixel each way",
+        ));
     }
     if bitmap.planes == Some(0) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "planes must be at least 1; omit it for a source that is already one \
-                 palette index per byte",
-            )
-            .at(at("planes")),
-        ]);
+        return Err(out_of_range(
+            at("planes"),
+            "planes must be at least 1; omit it for a source that is already one \
+             palette index per byte",
+        ));
     }
     Ok(NormalizedComparedBitmap {
-        source: normalize_named_source(&bitmap.source, source_path)?,
+        source: normalize_source_at(&bitmap.source, source_path)?,
         pixel_sources: bitmap
             .pixel_sources
             .as_ref()
             .map(|source| {
-                normalize_named_source(
+                normalize_source_at(
                     source,
                     if side == "a" {
                         "$.request.arguments.a.pixel_sources"
@@ -696,31 +654,25 @@ pub(super) fn normalize_bitmap_compare(
     let a = normalize_compared_bitmap(&arguments.a, "a", "$.request.arguments.a.source")?;
     let b = normalize_compared_bitmap(&arguments.b, "b", "$.request.arguments.b.source")?;
     if a.pixel_sources.is_some() != b.pixel_sources.is_some() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "pixel-source comparison requires a source plane on both sides; comparing one \
+        return Err(out_of_range(
+            "$.request.arguments.b.pixel_sources",
+            "pixel-source comparison requires a source plane on both sides; comparing one \
              plane with an unstated origin would invent facts about the other image",
-            )
-            .at("$.request.arguments.b.pixel_sources"),
-        ]);
+        ));
     }
     // Two images of different sizes are refused rather than resampled. A
     // comparison that scaled one to the other would report the resampler's
     // rounding as a difference in the picture, which is worse than no answer.
     if a.width != b.width || a.height != b.height {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "the images are {}x{} and {}x{}; a comparison does not resample, \
-                     because a resampler's rounding would be reported as a difference in \
-                     the picture. Crop them to a common rectangle instead.",
-                    a.width, a.height, b.width, b.height
-                ),
-            )
-            .at("$.request.arguments.b.width"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.b.width",
+            format!(
+                "the images are {}x{} and {}x{}; a comparison does not resample, \
+                 because a resampler's rounding would be reported as a difference in \
+                 the picture. Crop them to a common rectangle instead.",
+                a.width, a.height, b.width, b.height
+            ),
+        ));
     }
     let crop = arguments.crop.unwrap_or(crate::request::PixelRect {
         x: 0,
@@ -733,16 +685,13 @@ pub(super) fn normalize_bitmap_compare(
         || crop.x.saturating_add(crop.width) > a.width
         || crop.y.saturating_add(crop.height) > a.height
     {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "the crop [{},{} {}x{}] is empty or reaches outside the {}x{} images",
-                    crop.x, crop.y, crop.width, crop.height, a.width, a.height
-                ),
-            )
-            .at("$.request.arguments.crop"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.crop",
+            format!(
+                "the crop [{},{} {}x{}] is empty or reaches outside the {}x{} images",
+                crop.x, crop.y, crop.width, crop.height, a.width, a.height
+            ),
+        ));
     }
     let mask = arguments
         .mask
@@ -754,19 +703,16 @@ pub(super) fn normalize_bitmap_compare(
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
             {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        "a validity mask is pinned with a 64-character lowercase hex \
-                         SHA-256: a mask decides what the comparison ignores, so an \
-                         unpinned one could turn a failing comparison into a passing one \
-                         and leave nothing in the record to say it had",
-                    )
-                    .at("$.request.arguments.mask.sha256"),
-                ]);
+                return Err(out_of_range(
+                    "$.request.arguments.mask.sha256",
+                    "a validity mask is pinned with a 64-character lowercase hex \
+                     SHA-256: a mask decides what the comparison ignores, so an \
+                     unpinned one could turn a failing comparison into a passing one \
+                     and leave nothing in the record to say it had",
+                ));
             }
             Ok(NormalizedValidityMask {
-                source: normalize_named_source(&mask.source, "$.request.arguments.mask.source")?,
+                source: normalize_source_at(&mask.source, "$.request.arguments.mask.source")?,
                 sha256: mask.sha256.clone(),
                 offset: mask.offset.unwrap_or(0),
                 maximum_input_bytes: mask
@@ -791,7 +737,7 @@ pub(super) fn normalize_bitmap_compare(
         )?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     })

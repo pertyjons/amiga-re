@@ -267,7 +267,7 @@ fn pointer_table(region: &[u8], code_len: usize) -> Option<Vec<u32>> {
     }
     let mut offsets = Vec::with_capacity(count);
     for chunk in region.as_chunks::<4>().0.iter().take(count) {
-        let value = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        let value = u32::from_be_bytes(*chunk);
         if value as usize >= code_len {
             return None;
         }

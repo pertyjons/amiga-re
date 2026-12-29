@@ -9,23 +9,17 @@ use super::*;
 /// toolkit makes.
 pub(crate) fn manifest(path: &Path, output: Option<&Path>, force: bool) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
+    let source = HostSource::resolve(path)?;
 
     let Some(destination_path) = output else {
-        let context = amiga_operations::ExecutionContext::new(&sources);
-        let outcome = amiga_operations::Router::execute(
-            &amiga_operations::RequestEnvelope::read(
-                amiga_operations::OperationRequestDocument::ProvenanceManifest(
-                    amiga_operations::ManifestArguments::new(source_name.as_str()),
-                ),
+        let context = source.context();
+        let outcome = execute(
+            amiga_operations::OperationRequestDocument::ProvenanceManifest(
+                amiga_operations::ManifestArguments::new(source.name()),
             ),
             &context,
-        );
-        fail_on_errors(&outcome)
-            .with_context(|| format!("failed to read {}", resolved.display()))?;
+        )
+        .with_context(|| format!("failed to read {}", source.path.display()))?;
         let manifest = outcome
             .provenance_manifest()
             .context("the manifest operation returned no result")?;
@@ -44,24 +38,19 @@ pub(crate) fn manifest(path: &Path, output: Option<&Path>, force: bool) -> Resul
 
     let (output_base, destination, file_name) = split_destination_file(destination_path)?;
     let arguments = amiga_operations::ManifestExportArguments::new(
-        amiga_operations::ManifestArguments::new(source_name.as_str()),
+        amiga_operations::ManifestArguments::new(source.name()),
         destination.as_str(),
     )
     .with_file_name(file_name)
     .with_policy(output_policy(force));
 
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::ProvenanceManifestExport(arguments),
         &context,
         "manifest export",
-        |outcome| {
-            outcome
-                .provenance_manifest_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.provenance_manifest_export()?.plan),
     )?;
     let export = committed
         .provenance_manifest_export()
@@ -89,13 +78,11 @@ pub(crate) fn carve(
     force: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let arguments = amiga_operations::CarveArguments::new(
-        name.as_str(),
+        source.name(),
         usize::try_from(offset).context("carve offset does not fit this host")?,
         usize::try_from(length).context("carve length does not fit this host")?,
         destination.as_str(),
@@ -103,20 +90,14 @@ pub(crate) fn carve(
     .with_file_name(file_name)
     .with_policy(output_policy(force));
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
 
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::SourceCarve(arguments),
         &context,
         "byte carve",
-        |outcome| {
-            outcome
-                .source_carve()
-                .map(|carve| carve.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.source_carve()?.plan),
     )?;
     let carved = committed
         .source_carve()
@@ -129,13 +110,7 @@ pub(crate) fn carve(
         "Carved {} bytes at {:#x} to {}",
         carved.length,
         carved.offset,
-        carved
-            .plan
-            .files
-            .iter()
-            .map(|file| file.path.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        written_paths(&carved.plan)
     );
     out.print()?;
     print_warnings(&committed);
@@ -183,23 +158,18 @@ pub(crate) fn table_dump(
     base: &BaseArgs,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let config = optional_config(config_override)?.map(|(_, config)| config);
     let base = base.resolve(config.as_ref());
 
     let arguments =
-        amiga_operations::TableDecodeArguments::new(name.as_str(), layout_spec, count as usize)
+        amiga_operations::TableDecodeArguments::new(source.name(), layout_spec, count as usize)
             .with_offset(offset as usize);
-    let resolver = amiga_operations::FilesystemSourceResolver::new(source_base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let request = amiga_operations::RequestEnvelope::read(
+    let outcome = execute(
         amiga_operations::OperationRequestDocument::AnalysisTableDecode(arguments),
-    );
-
-    let outcome = amiga_operations::Router::execute(&request, &context);
-    fail_on_errors(&outcome).with_context(|| format!("failed to read {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to read {}", source.path.display()))?;
     let table = outcome
         .analysis_table_decode()
         .context("the table operation returned no rows")?;
@@ -246,8 +216,7 @@ pub(crate) fn table_summary(
     let mut names = Vec::with_capacity(paths.len());
     for path in paths {
         let resolved = resolve_media_path(path)?;
-        let (root, name) = amiga_operations::split_host_path(&resolved)
-            .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+        let (root, name) = split_source(&resolved)?;
         match &source_base {
             None => source_base = Some(root),
             Some(existing) if *existing == root => {}
@@ -274,13 +243,11 @@ pub(crate) fn table_summary(
         ..arguments
     };
     let resolver = amiga_operations::FilesystemSourceResolver::new(source_base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let request = amiga_operations::RequestEnvelope::read(
+    let outcome = execute(
         amiga_operations::OperationRequestDocument::AnalysisTableSummarize(arguments),
-    );
-
-    let outcome = amiga_operations::Router::execute(&request, &context);
-    fail_on_errors(&outcome).context("failed to summarize the table")?;
+        &amiga_operations::ExecutionContext::new(&resolver),
+    )
+    .context("failed to summarize the table")?;
     let summary = outcome
         .analysis_table_summarize()
         .context("the summarize operation returned no summary")?;

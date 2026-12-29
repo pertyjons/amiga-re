@@ -12,52 +12,24 @@
 //! access names its subsystem, so filtering is a display choice over a list
 //! that is already complete.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedRegisterReferences;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    OperationOutcome, OperationResult, RegisterAccessForm, RegisterReference,
-    RegisterReferencesResult, SourcePin,
+    OperationResult, RegisterAccessForm, RegisterReference, RegisterReferencesResult, SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedRegisterReferences,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::HardwareRegisterReferences,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let hunk = match super::code::locate(source.bytes(), request.hunk, &request.entries) {
-        Ok(hunk) => hunk,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
+    let hunk = super::code::locate(source.bytes(), request.hunk, &request.entries)?;
     let analysis = hunk.analyze(&request.entries, request.origin);
     let mut accesses = amiga_disasm::register_accesses(&analysis, amiga_hw::CUSTOM_BASE);
     // By register then site, so every access to one register groups together —
@@ -82,10 +54,7 @@ pub(crate) fn run(
     }
 
     let result = RegisterReferencesResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         origin: request.origin,
         entries: request.entries.clone(),
@@ -108,9 +77,8 @@ pub(crate) fn run(
         access_total: total as u64,
         accesses_truncated: truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::HardwareRegisterReferences(result)),
-    )
+    ))
 }

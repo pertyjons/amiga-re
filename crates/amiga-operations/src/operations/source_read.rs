@@ -14,44 +14,21 @@
 //! reader looking at the tail of a file is asking an ordinary question, and
 //! refusing it would make the last screen of every file unviewable.
 
-use std::fmt::Write as _;
-
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedSourceRead;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{OperationOutcome, OperationResult, SourcePin, SourceReadResult};
-use crate::source::SourceError;
+use crate::response::{OperationResult, SourcePin, SourceReadResult};
 
 pub(crate) fn run(
     request: &NormalizedSourceRead,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::SourceRead,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     // Parsing the image only when a hunk was named: a data file is an ordinary
     // thing to look at, and refusing it because it does not parse would answer
@@ -59,58 +36,40 @@ pub(crate) fn run(
     let (region, relocation_sites) = match request.hunk {
         None => {
             let Some(region) = source.bytes().get(request.offset as usize..) else {
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::SourceRangeOutsideSource,
-                        format!(
-                            "offset {:#x} is past the end of the {}-byte source",
-                            request.offset,
-                            source.size()
-                        ),
-                    )
-                    .at("$.request.arguments.offset"),
-                );
-                return outcome(Status::Error, diagnostics, None);
+                return Err(Diagnostic::error(
+                    DiagnosticCode::SourceRangeOutsideSource,
+                    format!(
+                        "offset {:#x} is past the end of the {}-byte source",
+                        request.offset,
+                        source.size()
+                    ),
+                )
+                .at("$.request.arguments.offset"));
             };
             (region, Vec::new())
         }
         Some(index) => {
-            let executable = match amiga_hunk::Executable::parse(source.bytes()) {
-                Ok(executable) => executable,
-                Err(error) => {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            DiagnosticCode::AnalysisHunkUnreadable,
-                            error.to_string(),
-                        )
-                        .at("$.request.arguments.hunk"),
-                    );
-                    return outcome(Status::Error, diagnostics, None);
-                }
-            };
+            let executable = amiga_hunk::Executable::parse(source.bytes()).map_err(|error| {
+                Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
+                    .at("$.request.arguments.hunk")
+            })?;
             let Some(segment) = executable.segment(index) else {
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!("the image has no hunk {index}"),
-                    )
-                    .at("$.request.arguments.hunk"),
-                );
-                return outcome(Status::Error, diagnostics, None);
+                return Err(Diagnostic::error(
+                    DiagnosticCode::RequestArgumentOutOfRange,
+                    format!("the image has no hunk {index}"),
+                )
+                .at("$.request.arguments.hunk"));
             };
             let Some(region) = segment.bytes.get(request.offset as usize..) else {
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::SourceRangeOutsideSource,
-                        format!(
-                            "offset {:#x} is past the end of hunk {index}'s {} bytes",
-                            request.offset,
-                            segment.bytes.len()
-                        ),
-                    )
-                    .at("$.request.arguments.offset"),
-                );
-                return outcome(Status::Error, diagnostics, None);
+                return Err(Diagnostic::error(
+                    DiagnosticCode::SourceRangeOutsideSource,
+                    format!(
+                        "offset {:#x} is past the end of hunk {index}'s {} bytes",
+                        request.offset,
+                        segment.bytes.len()
+                    ),
+                )
+                .at("$.request.arguments.offset"));
             };
             let end = request.offset.saturating_add(request.length);
             let window = request.offset..end;
@@ -145,25 +104,13 @@ pub(crate) fn run(
         total: Some(bytes.len() as u64),
     });
 
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        // Writing to a String cannot fail.
-        let _ = write!(hex, "{byte:02x}");
-    }
     let result = SourceReadResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         offset: request.offset,
         length: bytes.len() as u64,
-        bytes: hex,
+        bytes: hex(bytes),
         relocation_sites,
     };
-    outcome(
-        Status::Success,
-        diagnostics,
-        Some(OperationResult::SourceRead(result)),
-    )
+    Ok((Status::Success, Some(OperationResult::SourceRead(result))))
 }

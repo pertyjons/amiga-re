@@ -126,6 +126,67 @@ pub struct Ilbm {
 const CAMG_HAM: u32 = 0x0800;
 const CAMG_EXTRA_HALFBRITE: u32 = 0x0080;
 
+/// The fields of `BMHD` this decoder uses, validated.
+struct BitmapHeader {
+    width: u16,
+    height: u16,
+    planes: u8,
+    masking: Masking,
+    compression: u8,
+    transparent_color: u16,
+    aspect: (u8, u8),
+}
+
+impl BitmapHeader {
+    fn parse(data: &[u8]) -> Result<Self, IlbmError> {
+        if data.len() < 20 {
+            return Err(IlbmError::ShortHeader(data.len()));
+        }
+        let width = u16::from_be_bytes([data[0], data[1]]);
+        let height = u16::from_be_bytes([data[2], data[3]]);
+        let planes = data[8];
+        let masking = match data[9] {
+            0 => Masking::None,
+            1 => Masking::HasMask,
+            2 => Masking::HasTransparentColor,
+            3 => Masking::Lasso,
+            other => return Err(IlbmError::UnsupportedMasking(other)),
+        };
+        if width == 0 || height == 0 {
+            return Err(IlbmError::InvalidDimensions { width, height });
+        }
+        if planes == 0 || planes > 8 {
+            return Err(IlbmError::UnsupportedPlanes { planes });
+        }
+        Ok(Self {
+            width,
+            height,
+            planes,
+            masking,
+            compression: data[10],
+            transparent_color: u16::from_be_bytes([data[12], data[13]]),
+            aspect: (data[14], data[15]),
+        })
+    }
+}
+
+/// Refuse a `CAMG` viewport whose pixels are not plain palette indices.
+fn check_viewport_mode(mode: u32, planes: u8) -> Result<(), IlbmError> {
+    let mut refused = Vec::new();
+    if mode & CAMG_HAM != 0 {
+        refused.push(if planes >= 7 { "HAM8" } else { "HAM6" });
+    }
+    if mode & CAMG_EXTRA_HALFBRITE != 0 {
+        refused.push("Extra-Halfbrite");
+    }
+    if refused.is_empty() {
+        return Ok(());
+    }
+    Err(IlbmError::UnsupportedViewportMode {
+        mode: refused.join(" + "),
+    })
+}
+
 /// Decode an ILBM `FORM`.
 ///
 /// # Errors
@@ -146,29 +207,15 @@ pub fn decode(bytes: &[u8]) -> Result<Ilbm, IlbmError> {
     let header = iff
         .chunk(b"BMHD")
         .ok_or_else(|| IffError::MissingChunk { id: "BMHD".into() })?;
-    if header.data.len() < 20 {
-        return Err(IlbmError::ShortHeader(header.data.len()));
-    }
-    let width = u16::from_be_bytes([header.data[0], header.data[1]]);
-    let height = u16::from_be_bytes([header.data[2], header.data[3]]);
-    let planes = header.data[8];
-    let masking = match header.data[9] {
-        0 => Masking::None,
-        1 => Masking::HasMask,
-        2 => Masking::HasTransparentColor,
-        3 => Masking::Lasso,
-        other => return Err(IlbmError::UnsupportedMasking(other)),
-    };
-    let compression = header.data[10];
-    let transparent_color = u16::from_be_bytes([header.data[12], header.data[13]]);
-    let aspect = (header.data[14], header.data[15]);
-
-    if width == 0 || height == 0 {
-        return Err(IlbmError::InvalidDimensions { width, height });
-    }
-    if planes == 0 || planes > 8 {
-        return Err(IlbmError::UnsupportedPlanes { planes });
-    }
+    let BitmapHeader {
+        width,
+        height,
+        planes,
+        masking,
+        compression,
+        transparent_color,
+        aspect,
+    } = BitmapHeader::parse(header.data)?;
 
     // Refused before any decoding, so a HAM image never reaches the point where
     // it could be rendered as something it is not.
@@ -178,18 +225,7 @@ pub fn decode(bytes: &[u8]) -> Result<Ilbm, IlbmError> {
         })
     });
     if let Some(mode) = viewport_mode {
-        let mut refused = Vec::new();
-        if mode & CAMG_HAM != 0 {
-            refused.push(if planes >= 7 { "HAM8" } else { "HAM6" });
-        }
-        if mode & CAMG_EXTRA_HALFBRITE != 0 {
-            refused.push("Extra-Halfbrite");
-        }
-        if !refused.is_empty() {
-            return Err(IlbmError::UnsupportedViewportMode {
-                mode: refused.join(" + "),
-            });
-        }
+        check_viewport_mode(mode, planes)?;
     }
 
     // An ILBM row is word-aligned, per plane. The mask, when present, is one more
@@ -281,15 +317,7 @@ pub fn decode(bytes: &[u8]) -> Result<Ilbm, IlbmError> {
     // every colour by a factor of sixteen.
     let palette: Vec<[u8; 3]> = iff
         .chunk(b"CMAP")
-        .map(|chunk| {
-            chunk
-                .data
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|entry| [entry[0], entry[1], entry[2]])
-                .collect()
-        })
+        .map(|chunk| chunk.data.as_chunks::<3>().0.to_vec())
         .unwrap_or_default();
     if palette.is_empty() {
         warnings.push(IlbmWarning {

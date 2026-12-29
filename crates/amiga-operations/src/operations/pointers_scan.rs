@@ -10,68 +10,37 @@
 //! Entry offsets are derived from the complete target set here so a caller can seed
 //! control-flow analysis without accidentally using only a capped display list.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedPointerScan;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    OperationOutcome, OperationResult, PointerEncoding, PointerScanResult, PointerTable, SourcePin,
+    OperationResult, PointerEncoding, PointerScanResult, PointerTable, SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedPointerScan,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisPointersScan,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let executable = match amiga_hunk::Executable::parse(source.bytes()) {
-        Ok(executable) => executable,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::AnalysisHunkUnreadable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let executable = amiga_hunk::Executable::parse(source.bytes()).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
+    })?;
     let Some(segment) = executable.segment(request.hunk) else {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("the image has no hunk {}", request.hunk),
-            )
-            .at("$.request.arguments.hunk"),
-        );
-        return outcome(Status::Error, diagnostics, None);
+        return Err(Diagnostic::error(
+            DiagnosticCode::RequestArgumentOutOfRange,
+            format!("the image has no hunk {}", request.hunk),
+        )
+        .at("$.request.arguments.hunk"));
     };
 
     let Ok(hunk_bytes) = u32::try_from(segment.bytes.len()) else {
-        diagnostics.push(Diagnostic::error(
+        return Err(Diagnostic::error(
             DiagnosticCode::AnalysisHunkUnreadable,
             format!(
                 "hunk {} holds {} bytes, more than an address can span",
@@ -79,24 +48,20 @@ pub(crate) fn run(
                 segment.bytes.len()
             ),
         ));
-        return outcome(Status::Error, diagnostics, None);
     };
     // The target window is what makes a number "plausible", so an origin that
     // puts the end of the hunk past the end of the address space is refused
     // rather than clamped: a clamped window would silently accept fewer targets
     // than the request describes.
     let Some(target_end) = request.origin.checked_add(hunk_bytes) else {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "hunk {} mapped at {:#x} runs past the end of the address space",
-                    request.hunk, request.origin
-                ),
-            )
-            .at("$.request.arguments.origin"),
-        );
-        return outcome(Status::Error, diagnostics, None);
+        return Err(Diagnostic::error(
+            DiagnosticCode::RequestArgumentOutOfRange,
+            format!(
+                "hunk {} mapped at {:#x} runs past the end of the address space",
+                request.hunk, request.origin
+            ),
+        )
+        .at("$.request.arguments.origin"));
     };
 
     let encoding = request
@@ -213,10 +178,7 @@ pub(crate) fn run(
     }
 
     let result = PointerScanResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         origin: request.origin,
         scanned_bytes: u64::from(hunk_bytes),
@@ -231,9 +193,8 @@ pub(crate) fn run(
         entry_offset_total: entry_offset_total as u64,
         entry_offsets_truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisPointersScan(result)),
-    )
+    ))
 }

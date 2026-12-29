@@ -22,58 +22,40 @@
 
 use std::collections::BTreeMap;
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedTableSummarize;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    OperationOutcome, OperationResult, SourcePin, TableColumnComparison, TableColumnSummary,
-    TableField, TableRowDifference, TableSummarizeResult, TableSummary, TableValueCount,
+    OperationResult, SourcePin, TableColumnComparison, TableColumnSummary, TableField,
+    TableRowDifference, TableSummarizeResult, TableSummary, TableValueCount,
 };
 
 pub(crate) fn run(
     request: &NormalizedTableSummarize,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let failed = |diagnostics: Vec<Diagnostic>| OperationOutcome {
-        operation: OperationName::AnalysisTableSummarize,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result: None,
-    };
-
+) -> Answer {
     // The record before any source, as `decode` does: a layout that describes
     // nothing should cost nothing to refuse, however many tables were named.
-    let layout = match super::table_decode::record_layout_for(
+    let layout = super::table_decode::record_layout_for(
         &request.record,
         context,
         "$.request.arguments.layout",
-    ) {
-        Ok(layout) => layout,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return failed(diagnostics);
-        }
-    };
+    )?;
     let record_size = amiga_core::record::record_size(&layout);
     let produces_values = layout
         .iter()
         .any(|field| !matches!(field, amiga_core::record::FieldType::Pad(_)));
     if record_size == 0 || !produces_values {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "the layout produces no fields, so it describes no columns",
-            )
-            .at("$.request.arguments.layout"),
-        );
-        return failed(diagnostics);
+        return Err(Diagnostic::error(
+            DiagnosticCode::RequestArgumentOutOfRange,
+            "the layout produces no fields, so it describes no columns",
+        )
+        .at("$.request.arguments.layout"));
     }
     let offsets = column_offsets(&layout);
 
@@ -84,41 +66,24 @@ pub(crate) fn run(
 
     for (index, name) in request.sources.iter().enumerate() {
         if amiga_core::Cancel::is_cancelled(context.cancel()) {
-            return OperationOutcome {
-                operation: OperationName::AnalysisTableSummarize,
-                status: Status::Cancelled,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
+            return Ok((Status::Cancelled, None));
         }
-        let source = match context.resolve_source(name, request.maximum_input_bytes) {
-            Ok(source) => source,
-            Err(error) => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        super::table_decode::source_error_code(&error),
-                        error.to_string(),
-                    )
-                    .at(format!("$.request.arguments.sources[{index}]")),
-                );
-                return failed(diagnostics);
-            }
-        };
+        let source = context
+            .resolve_source(name, request.maximum_input_bytes)
+            .map_err(|error| {
+                Diagnostic::from(error).at(format!("$.request.arguments.sources[{index}]"))
+            })?;
         let bytes = source.bytes();
         if request.offset > bytes.len() {
-            diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::SourceRangeOutsideSource,
-                    format!(
-                        "the table starts at {} in a {}-byte source",
-                        request.offset,
-                        bytes.len()
-                    ),
-                )
-                .at(format!("$.request.arguments.sources[{index}]")),
-            );
-            return failed(diagnostics);
+            return Err(Diagnostic::error(
+                DiagnosticCode::SourceRangeOutsideSource,
+                format!(
+                    "the table starts at {} in a {}-byte source",
+                    request.offset,
+                    bytes.len()
+                ),
+            )
+            .at(format!("$.request.arguments.sources[{index}]")));
         }
         let available = bytes
             .len()
@@ -141,11 +106,10 @@ pub(crate) fn run(
                         .collect::<Vec<_>>(),
                 ),
                 Err(error) => {
-                    diagnostics.push(Diagnostic::error(
+                    return Err(Diagnostic::error(
                         DiagnosticCode::AnalysisRecordUnreadable,
                         format!("row {row} at {start:#x}: {error}"),
                     ));
-                    return failed(diagnostics);
                 }
             }
         }
@@ -181,10 +145,7 @@ pub(crate) fn run(
         }
 
         tables.push(TableSummary {
-            source: SourcePin {
-                size: source.size(),
-                sha256: source.sha256().to_owned(),
-            },
+            source: SourcePin::of(&source),
             rows_read: rows.len() as u64,
             row_total: available as u64,
             columns: summarize(&rows, &offsets, request.maximum_values),
@@ -220,12 +181,9 @@ pub(crate) fn run(
         Vec::new()
     };
 
-    OperationOutcome {
-        operation: OperationName::AnalysisTableSummarize,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::AnalysisTableSummarize(
+    Ok((
+        Status::Success,
+        Some(OperationResult::AnalysisTableSummarize(
             TableSummarizeResult {
                 record_size: record_size as u64,
                 offset: request.offset as u64,
@@ -234,7 +192,7 @@ pub(crate) fn run(
                 compared_rows: compared_rows as u64,
             },
         )),
-    }
+    ))
 }
 
 /// Where each value-producing field starts inside one record.

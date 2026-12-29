@@ -11,6 +11,7 @@
 //! It resolves like a source name: an identity the adapter interprets, never a
 //! host path, so a request stays reproducible on another machine.
 
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode, Severity};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
@@ -18,52 +19,22 @@ use crate::normalize::{
     AnnotationScope, NormalizedProject, NormalizedProjectAnnotations, NormalizedProjectInventory,
 };
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
     AnnotatedGlobal, AnnotatedLocal, AnnotatedLocation, AnnotatedRange, AnnotationComment,
-    InventoryFile, LocalStorage, OmittedEntry, OperationOutcome, OperationResult,
-    ProjectAnnotationsResult, ProjectArtifact, ProjectCheckResult, ProjectDescribeResult,
-    ProjectImage, ProjectInventoryResult, ProjectLoadMap, ProjectLoadSegment, ProjectObject,
-    ProjectProblem, ProjectProgram, ProjectResource, ProjectSource, ProjectSourceSet,
-    ProjectVerifyResult, VerifiedEntity,
+    InventoryFile, LocalStorage, OmittedEntry, OperationResult, ProjectAnnotationsResult,
+    ProjectArtifact, ProjectCheckResult, ProjectDescribeResult, ProjectImage,
+    ProjectInventoryResult, ProjectLoadMap, ProjectLoadSegment, ProjectObject, ProjectProblem,
+    ProjectProgram, ProjectResource, ProjectSource, ProjectSourceSet, ProjectVerifyResult,
+    VerifiedEntity,
 };
 
 pub(crate) fn check(
     request: &NormalizedProject,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let Some(root) = project_root(context, request) else {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::ProjectUnreadable,
-            "this context serves no directory, so no project can be located",
-        ));
-        return OperationOutcome {
-            operation: OperationName::ProjectCheck,
-            status: Status::Error,
-            diagnostics,
-            normalized_request_sha256: Some(digest),
-            result: None,
-        };
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                error.to_string(),
-            ));
-            return OperationOutcome {
-                operation: OperationName::ProjectCheck,
-                status: Status::Error,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
-        }
-    };
+) -> Answer {
+    let (_root, loaded) = open_project(context, request)?;
     events.emit(OperationEvent::Progress {
         phase: "load_project",
         completed: 1,
@@ -94,12 +65,9 @@ pub(crate) fn check(
         diagnostics.push(diagnostic);
     }
 
-    OperationOutcome {
-        operation: OperationName::ProjectCheck,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectCheck(ProjectCheckResult {
+    Ok((
+        Status::Success,
+        Some(OperationResult::ProjectCheck(ProjectCheckResult {
             name: loaded.project.root.project.name.clone(),
             sources: loaded.project.sources.sources.len(),
             objects: loaded.project.sources.objects.len(),
@@ -111,45 +79,16 @@ pub(crate) fn check(
                 .sum(),
             problems,
         })),
-    }
+    ))
 }
 
 pub(crate) fn verify(
     request: &NormalizedProject,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let Some(root) = project_root(context, request) else {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::ProjectUnreadable,
-            "this context serves no directory, so no project can be located",
-        ));
-        return OperationOutcome {
-            operation: OperationName::ProjectVerify,
-            status: Status::Error,
-            diagnostics,
-            normalized_request_sha256: Some(digest),
-            result: None,
-        };
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                error.to_string(),
-            ));
-            return OperationOutcome {
-                operation: OperationName::ProjectVerify,
-                status: Status::Error,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
-        }
-    };
+) -> Answer {
+    let (root, loaded) = open_project(context, request)?;
 
     // Recovery is supplied, because this crate is where a build's actual
     // capability set lives: an object the toolkit can recover must be recovered
@@ -241,19 +180,16 @@ pub(crate) fn verify(
         Status::Success
     };
 
-    OperationOutcome {
-        operation: OperationName::ProjectVerify,
+    Ok((
         status,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectVerify(ProjectVerifyResult {
+        Some(OperationResult::ProjectVerify(ProjectVerifyResult {
             verified_sources: report.verified_sources(),
             verified_objects: report.verified_objects(),
             sources,
             objects,
             artifacts,
         })),
-    }
+    ))
 }
 
 /// Check every recorded artifact against the bytes on disk.
@@ -420,11 +356,7 @@ fn hash_artifact(
             result => result.map_err(|error| error.to_string())?,
         };
         if count == 0 {
-            return Ok(hash
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect());
+            return Ok(hex(&hash.finalize()));
         }
         *remaining = remaining.saturating_sub(count as u64);
         if count as u64 > allowance {
@@ -546,34 +478,10 @@ fn short(digest: &str) -> &str {
 pub(crate) fn describe(
     request: &NormalizedProject,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let refused = |diagnostics, digest| OperationOutcome {
-        operation: OperationName::ProjectDescribe,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    };
-    let Some(root) = project_root(context, request) else {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::ProjectUnreadable,
-            "this context serves no directory, so no project can be located",
-        ));
-        return refused(diagnostics, digest);
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let (_root, loaded) = open_project(context, request)?;
     events.emit(OperationEvent::Progress {
         phase: "load_project",
         completed: 1,
@@ -701,13 +609,10 @@ pub(crate) fn describe(
             .collect(),
         problems: loaded.problems.iter().map(ToString::to_string).collect(),
     };
-    OperationOutcome {
-        operation: OperationName::ProjectDescribe,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectDescribe(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::ProjectDescribe(result)),
+    ))
 }
 
 /// Every resource the project records, with the artifact it produced.
@@ -843,34 +748,11 @@ fn resource_name(resource: &amiga_project::document::Resource) -> &str {
 pub(crate) fn annotations(
     request: &NormalizedProjectAnnotations,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
+    _digest: &str,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let refused = |diagnostics, digest| OperationOutcome {
-        operation: OperationName::ProjectAnnotations,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    };
-    let Some(root) = project_root(context, &request.project) else {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::ProjectUnreadable,
-            "this context serves no directory, so no project can be located",
-        ));
-        return refused(diagnostics, digest);
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let (_root, loaded) = open_project(context, &request.project)?;
     events.emit(OperationEvent::Progress {
         phase: "load_project",
         completed: 1,
@@ -904,17 +786,14 @@ pub(crate) fn annotations(
                 // The list of what *is* here travels with the refusal, so a
                 // caller who named the wrong object is not sent back to ask a
                 // second question.
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!(
-                            "no object {object:?} in this project; it derives {}",
-                            objects.join(", ")
-                        ),
-                    )
-                    .at("$.request.arguments.object"),
-                );
-                return refused(diagnostics, digest);
+                return Err(Diagnostic::error(
+                    DiagnosticCode::RequestArgumentOutOfRange,
+                    format!(
+                        "no object {object:?} in this project; it derives {}",
+                        objects.join(", ")
+                    ),
+                )
+                .at("$.request.arguments.object"));
             };
             let established = described.sha256.clone();
             return object_annotations(
@@ -925,23 +804,19 @@ pub(crate) fn annotations(
                 images,
                 objects,
                 diagnostics,
-                digest,
             );
         }
         AnnotationScope::Image(image) => image,
     };
     if !images.contains(image) {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "no image {image:?} in this project; it describes {}",
-                    images.join(", ")
-                ),
-            )
-            .at("$.request.arguments.image"),
-        );
-        return refused(diagnostics, digest);
+        return Err(Diagnostic::error(
+            DiagnosticCode::RequestArgumentOutOfRange,
+            format!(
+                "no image {image:?} in this project; it describes {}",
+                images.join(", ")
+            ),
+        )
+        .at("$.request.arguments.image"));
     }
 
     let index = amiga_project::Index::build(&loaded.project);
@@ -1082,13 +957,10 @@ pub(crate) fn annotations(
             .collect(),
         stale: index.stale().iter().map(ToString::to_string).collect(),
     };
-    OperationOutcome {
-        operation: OperationName::ProjectAnnotations,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectAnnotations(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::ProjectAnnotations(result)),
+    ))
 }
 
 /// Every annotation targeting one object's bytes, in file order.
@@ -1105,12 +977,6 @@ pub(crate) fn annotations(
 /// annotations because it resolves *through* them, and a resolved offset backed
 /// by moved bytes would be a wrong answer; here nothing is resolved, so hiding
 /// the annotation would only hide the thing the reader has to act on.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "every argument is a distinct fact the answer needs, and grouping \
-              them into a struct used by one caller would hide rather than \
-              simplify"
-)]
 fn object_annotations(
     request: &NormalizedProjectAnnotations,
     project: &amiga_project::Project,
@@ -1118,9 +984,8 @@ fn object_annotations(
     established: &str,
     images: Vec<String>,
     objects: Vec<String>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
-) -> OperationOutcome {
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Answer {
     // Comments about an annotation rather than about bytes, keyed by what they
     // are about. Collected first so that a comment written in a document read
     // after the annotation it is about still lands under it: nothing orders the
@@ -1233,13 +1098,10 @@ fn object_annotations(
         globals: Vec::new(),
         stale: Vec::new(),
     };
-    OperationOutcome {
-        operation: OperationName::ProjectAnnotations,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectAnnotations(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::ProjectAnnotations(result)),
+    ))
 }
 
 /// The `kind` discriminant an annotation serializes as.
@@ -1336,34 +1198,21 @@ fn annotation_confidence(annotation: &amiga_project::document::Annotation) -> Op
 pub(crate) fn inventory(
     request: &NormalizedProjectInventory,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let refused = |diagnostics, digest| OperationOutcome {
-        operation: OperationName::ProjectInventory,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    };
+) -> Answer {
     let Some(root) = context.resolver().root() else {
-        diagnostics.push(Diagnostic::error(
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectUnreadable,
             "this context serves no directory, so no tree can be walked",
         ));
-        return refused(diagnostics, digest);
     };
-    let tree = match amiga_project::build_inventory(&root.join(request.directory.as_str())) {
-        Ok(tree) => tree,
-        Err(reason) => {
-            diagnostics.push(
-                Diagnostic::error(DiagnosticCode::SourceUnreadable, reason)
-                    .at("$.request.arguments.directory"),
-            );
-            return refused(diagnostics, digest);
-        }
-    };
+    let tree = amiga_project::build_inventory(&root.join(request.directory.as_str())).map_err(
+        |reason| {
+            Diagnostic::error(DiagnosticCode::SourceUnreadable, reason)
+                .at("$.request.arguments.directory")
+        },
+    )?;
     events.emit(OperationEvent::Progress {
         phase: "walk_tree",
         completed: tree.files.len() as u64,
@@ -1417,20 +1266,28 @@ pub(crate) fn inventory(
             .collect(),
         tree_sha256,
     };
-    OperationOutcome {
-        operation: OperationName::ProjectInventory,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectInventory(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::ProjectInventory(result)),
+    ))
 }
 
-fn project_root(
+/// Locate and load the project a request names, with the root it was found at.
+pub(crate) fn open_project(
     context: &ExecutionContext<'_>,
-    request: &NormalizedProject,
-) -> Option<std::path::PathBuf> {
-    Some(context.resolver().root()?.join(request.path.as_str()))
+    project: &NormalizedProject,
+) -> Result<(std::path::PathBuf, amiga_project::Loaded), Diagnostic> {
+    let unreadable =
+        |message: String| Diagnostic::error(DiagnosticCode::ProjectUnreadable, message);
+    let root = context
+        .resolver()
+        .root()
+        .ok_or_else(|| {
+            unreadable("this context serves no directory, so no project can be located".to_owned())
+        })?
+        .join(project.path.as_str());
+    let loaded = amiga_project::load(&root).map_err(|error| unreadable(error.to_string()))?;
+    Ok((root, loaded))
 }
 
 #[cfg(test)]

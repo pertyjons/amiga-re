@@ -16,7 +16,7 @@ use serde::Serialize;
 use crate::constants::RegisterKind;
 use crate::control_flow::{ControlFlowAnalysis, DecodedInstruction, ExternalKind, FlowKind};
 use crate::dataflow::{self, Domain};
-use crate::globals::{AccessKind, OperandCoverage, for_each_operand_access};
+use crate::globals::{AccessKind, for_each_access};
 
 const GENERAL_REGISTERS: u16 = 0x7fff;
 const GENERAL_REGISTER_LANES: u64 = (1_u64 << 60) - 1;
@@ -398,9 +398,7 @@ fn function_signature(
                 && analysis
                     .instructions
                     .get(&flow.site)
-                    .is_some_and(|instruction| {
-                        Isa::from(instruction.instruction.opcode) == Isa::Jmp
-                    })
+                    .is_some_and(|instruction| instruction.isa() == Isa::Jmp)
         })
         .map(|flow| flow.target)
         .collect();
@@ -427,8 +425,7 @@ fn function_signature(
     let return_sites: Vec<(u32, FunctionReturn)> = owned
         .iter()
         .filter_map(|instruction| {
-            return_kind(Isa::from(instruction.instruction.opcode))
-                .map(|kind| (instruction.address, kind))
+            return_kind(instruction.isa()).map(|kind| (instruction.address, kind))
         })
         .collect();
     let preservation_walk = dataflow::forward_filtered(
@@ -492,7 +489,7 @@ fn function_signature(
             || analysis
                 .instructions
                 .get(&flow.address)
-                .is_some_and(|instruction| Isa::from(instruction.instruction.opcode) == Isa::Jsr)
+                .is_some_and(|instruction| instruction.isa() == Isa::Jsr)
     });
     let complete = ownership_complete
         && effects_complete
@@ -527,7 +524,7 @@ fn function_signature(
     let leaf = !tail_call
         && !owned.iter().any(|instruction| {
             matches!(
-                Isa::from(instruction.instruction.opcode),
+                instruction.isa(),
                 Isa::Jsr | Isa::Bsr | Isa::Trap | Isa::Trapv | Isa::Unknown
             )
         });
@@ -670,10 +667,9 @@ fn has_tail_call(
             && analysis
                 .instructions
                 .get(&flow.site)
-                .is_some_and(|instruction| Isa::from(instruction.instruction.opcode) == Isa::Jmp)
+                .is_some_and(|instruction| instruction.isa() == Isa::Jmp)
     }) || owned.iter().any(|instruction| {
-        Isa::from(instruction.instruction.opcode) == Isa::Jmp
-            && crate::lvo::library_call(instruction).is_some()
+        instruction.isa() == Isa::Jmp && crate::lvo::library_call(instruction).is_some()
     })
 }
 
@@ -714,7 +710,7 @@ fn analyze_stack(
         |instruction, state| {
             let before = *state;
             observe_stack_state(before, &mut observations);
-            if return_kind(Isa::from(instruction.instruction.opcode)).is_some()
+            if return_kind(instruction.isa()).is_some()
                 && !matches!(
                     before,
                     StackDepth::Exact(position)
@@ -795,7 +791,7 @@ fn link_register(owned: &[&DecodedInstruction]) -> Option<u8> {
         let Operands::RegisterDisplacement(register, _) = instruction.instruction.operands else {
             return None;
         };
-        (Isa::from(instruction.instruction.opcode) == Isa::Link).then_some(register)
+        (instruction.isa() == Isa::Link).then_some(register)
     });
     let register = registers.next()?;
     registers.all(|other| other == register).then_some(register)
@@ -887,7 +883,7 @@ fn stack_adjustment(instruction: &DecodedInstruction, register_writes: u64) -> S
     {
         return StackAdjustment::Unknown;
     }
-    let isa = Isa::from(instruction.instruction.opcode);
+    let isa = instruction.isa();
     match instruction.instruction.operands {
         Operands::RegisterDisplacement(register, displacement) if isa == Isa::Link => {
             return StackAdjustment::Link {
@@ -966,27 +962,22 @@ fn stack_adjustment(instruction: &DecodedInstruction, register_writes: u64) -> S
     }
     let mut depth = 0_i32;
     let mut stack_side_effect = false;
-    let coverage = for_each_operand_access(
-        isa,
-        instruction.instruction.operands,
-        |mode, size, _| match mode {
-            AddressingMode::Ariwpr(7) | AddressingMode::Ariwpo(7) => {
-                stack_side_effect = true;
-                let Some(bytes) = stack_increment(size) else {
-                    depth = i32::MAX;
-                    return;
-                };
-                let delta = if matches!(mode, AddressingMode::Ariwpr(7)) {
-                    bytes
-                } else {
-                    -bytes
-                };
-                depth = depth.checked_add(delta).unwrap_or(i32::MAX);
-            }
-            _ => {}
-        },
-    );
-    debug_assert_eq!(coverage, OperandCoverage::Complete);
+    for_each_access(instruction, |mode, size, _| match mode {
+        AddressingMode::Ariwpr(7) | AddressingMode::Ariwpo(7) => {
+            stack_side_effect = true;
+            let Some(bytes) = stack_increment(size) else {
+                depth = i32::MAX;
+                return;
+            };
+            let delta = if matches!(mode, AddressingMode::Ariwpr(7)) {
+                bytes
+            } else {
+                -bytes
+            };
+            depth = depth.checked_add(delta).unwrap_or(i32::MAX);
+        }
+        _ => {}
+    });
     if stack_side_effect {
         return if depth == i32::MAX {
             StackAdjustment::Unknown
@@ -1033,32 +1024,26 @@ fn stack_slots(
 ) -> Vec<StackSlot> {
     let mut slots = BTreeSet::new();
     for instruction in owned {
-        let isa = Isa::from(instruction.instruction.opcode);
-        let coverage = for_each_operand_access(
-            isa,
-            instruction.instruction.operands,
-            |mode, size, access| {
-                let depth = depths.get(&instruction.address).copied();
-                let slot = match mode {
-                    AddressingMode::Ariwd(7, offset) => {
-                        depth.and_then(|depth| stack_pointer_slot(frame, depth, offset))
-                    }
-                    AddressingMode::Ariwd(base, offset) => {
-                        depth.and_then(|depth| frame_pointer_slot(frame, depth, base, offset))
-                    }
-                    _ => None,
-                };
-                if let Some((kind, offset)) = slot {
-                    slots.insert(StackSlot {
-                        kind,
-                        offset,
-                        size,
-                        access,
-                    });
+        for_each_access(instruction, |mode, size, access| {
+            let depth = depths.get(&instruction.address).copied();
+            let slot = match mode {
+                AddressingMode::Ariwd(7, offset) => {
+                    depth.and_then(|depth| stack_pointer_slot(frame, depth, offset))
                 }
-            },
-        );
-        debug_assert_eq!(coverage, OperandCoverage::Complete);
+                AddressingMode::Ariwd(base, offset) => {
+                    depth.and_then(|depth| frame_pointer_slot(frame, depth, base, offset))
+                }
+                _ => None,
+            };
+            if let Some((kind, offset)) = slot {
+                slots.insert(StackSlot {
+                    kind,
+                    offset,
+                    size,
+                    access,
+                });
+            }
+        });
     }
     slots.into_iter().collect()
 }
@@ -1169,9 +1154,7 @@ fn saved_register_mask(instruction: &DecodedInstruction) -> u16 {
             AddressingMode::Ariwpr(7),
             source,
         ) => direct_register_mask(source),
-        Operands::RegisterDisplacement(register, _)
-            if Isa::from(instruction.instruction.opcode) == Isa::Link =>
-        {
+        Operands::RegisterDisplacement(register, _) if instruction.isa() == Isa::Link => {
             1 << (8 + register)
         }
         _ => 0,
@@ -1191,9 +1174,7 @@ fn restored_register_mask(instruction: &DecodedInstruction) -> u16 {
             destination,
             AddressingMode::Ariwpo(7),
         ) => direct_register_mask(destination),
-        Operands::Register(register) if Isa::from(instruction.instruction.opcode) == Isa::Unlk => {
-            1 << (8 + register)
-        }
+        Operands::Register(register) if instruction.isa() == Isa::Unlk => 1 << (8 + register),
         _ => 0,
     }
 }
@@ -1207,7 +1188,7 @@ fn direct_register_mask(mode: AddressingMode) -> u16 {
 }
 
 fn register_effects(instruction: &DecodedInstruction) -> Effects {
-    let isa = Isa::from(instruction.instruction.opcode);
+    let isa = instruction.isa();
     let mut effect = Effects::default();
     match instruction.instruction.operands {
         Operands::NoOperands | Operands::Immediate(_) | Operands::Vector(_) => {}

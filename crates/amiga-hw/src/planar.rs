@@ -148,12 +148,7 @@ pub fn deinterleave_cancellable(
     if width == 0 || height == 0 {
         return Err(PlanarError::InvalidDimensions { width, height });
     }
-    if planes == 0 {
-        return Err(PlanarError::NoPlanes);
-    }
-    if planes > 8 {
-        return Err(PlanarError::TooManyPlanes { planes });
-    }
+    validate_planes(planes)?;
     let plane_count = usize::from(planes);
     let needed = required_bytes(width, height, plane_count, order)
         .ok_or(PlanarError::InvalidDimensions { width, height })?;
@@ -172,6 +167,15 @@ pub fn deinterleave_cancellable(
         planes,
         pixels,
     })
+}
+
+/// Refuse a plane count that a one-byte palette index cannot hold.
+fn validate_planes(planes: u8) -> Result<(), PlanarError> {
+    match planes {
+        0 => Err(PlanarError::NoPlanes),
+        1..=8 => Ok(()),
+        _ => Err(PlanarError::TooManyPlanes { planes }),
+    }
 }
 
 /// Bytes a layout needs to hold `planes` planes of a `width` x `height` image.
@@ -331,14 +335,7 @@ impl GlyphSheet {
                 height: self.count,
             });
         }
-        if self.planes == 0 {
-            return Err(PlanarError::NoPlanes);
-        }
-        if self.planes > 8 {
-            return Err(PlanarError::TooManyPlanes {
-                planes: self.planes,
-            });
-        }
+        validate_planes(self.planes)?;
 
         let glyph_size = required_bytes(
             self.glyph_width,
@@ -504,14 +501,7 @@ impl Bob {
                 height: self.height,
             });
         }
-        if self.planes == 0 {
-            return Err(PlanarError::NoPlanes);
-        }
-        if self.planes > 8 {
-            return Err(PlanarError::TooManyPlanes {
-                planes: self.planes,
-            });
-        }
+        validate_planes(self.planes)?;
         let mask_interleaved = matches!(self.mask, BobMask::Interleaved);
         if mask_interleaved && self.order != PlaneOrder::Interleaved {
             return Err(PlanarError::InterleavedMaskOrder);

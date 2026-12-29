@@ -19,60 +19,24 @@ pub(crate) fn execute_routine(
     watch_only: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(&target.executable)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(&target.executable)?;
 
     let config = optional_config(config_override)?.map(|(_, config)| config);
     let base = target.base.resolve(config.as_ref());
-    // The config's `[base]` is the frontend's: it turns an absolute entry the
-    // user typed into the offset the operation takes.
-    let (load_origin, entry_offset) = match base {
-        Some(base) => {
-            let entry = target.entry.unwrap_or_else(|| base.default_entry());
-            let offset = entry
-                .checked_sub(base.origin)
-                .with_context(|| format!("entry {entry:#x} is below the mapped origin"))?;
-            (base.origin, offset)
-        }
-        None => (DEFAULT_SANDBOX_LOAD, target.entry.unwrap_or(0)),
-    };
+    let (load_origin, entry_offset) = sandbox_entry(target, base)?;
 
-    let mut arguments = amiga_operations::SandboxRunArguments::new(source_name.as_str())
-        .with_hunk(target.hunk)
-        .at_origin(load_origin)
-        .with_entry_offset(entry_offset)
-        .with_maximum_steps(target.max_steps);
-    arguments.stack = Some(amiga_operations::StackRegion {
-        base: target.stack_base,
-        size: target.stack_size,
-    });
+    let watched = parse_watchpoints(&watch.watch)?;
+    let mut arguments = sandbox_run_arguments(source.name(), target, load_origin, entry_offset)?;
     arguments.trace = trace;
     arguments.stop_on_watch = watch.watch_stop;
-    arguments.watch = watch
-        .watch
-        .iter()
-        .map(|spec| parse_watchpoint(spec))
-        .collect::<Result<Vec<_>>>()?;
-    for spec in &target.hunk_base {
-        let (hunk, address) = parse_hunk_base(spec)?;
-        arguments
-            .hunk_bases
-            .push(amiga_operations::HunkBase { hunk, address });
-    }
-    let (data, address) = register_seeds(&target.reg)?;
-    arguments.data_registers = Some(data);
-    arguments.address_registers = Some(address);
+    arguments.watch = watched;
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
-    let context = amiga_operations::ExecutionContext::new(&sources).with_limits(sandbox_limits());
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::EnvSandboxRun(arguments),
-        ),
+    let context = source.context().with_limits(sandbox_limits());
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::EnvSandboxRun(arguments),
         &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to run {}", resolved.display()))?;
+    )
+    .with_context(|| format!("failed to run {}", source.path.display()))?;
     let run = outcome
         .env_sandbox_run()
         .context("the sandbox operation returned no result")?;
@@ -112,6 +76,56 @@ pub(crate) fn execute_routine(
     Ok(())
 }
 
+/// Where the hunk is mapped and which of its offsets is entered.
+///
+/// The config's `[base]` is the frontend's: it turns an absolute entry the user
+/// typed into the offset the operation takes.
+pub(crate) fn sandbox_entry(
+    target: &ExecArgs,
+    base: Option<amiga_core::config::Base>,
+) -> Result<(u32, u32)> {
+    let Some(base) = base else {
+        return Ok((DEFAULT_SANDBOX_LOAD, target.entry.unwrap_or(0)));
+    };
+    let entry = target.entry.unwrap_or_else(|| base.default_entry());
+    let offset = entry
+        .checked_sub(base.origin)
+        .with_context(|| format!("entry {entry:#x} is below the mapped origin"))?;
+    Ok((base.origin, offset))
+}
+
+/// The machine every sandbox command starts from the same [`ExecArgs`].
+pub(crate) fn sandbox_run_arguments(
+    source_name: &str,
+    target: &ExecArgs,
+    load_origin: u32,
+    entry_offset: u32,
+) -> Result<amiga_operations::SandboxRunArguments> {
+    let mut run = amiga_operations::SandboxRunArguments::new(source_name)
+        .with_hunk(target.hunk)
+        .at_origin(load_origin)
+        .with_entry_offset(entry_offset)
+        .with_maximum_steps(target.max_steps);
+    run.stack = Some(amiga_operations::StackRegion {
+        base: target.stack_base,
+        size: target.stack_size,
+    });
+    for spec in &target.hunk_base {
+        let (hunk, address) = parse_hunk_base(spec)?;
+        run.hunk_bases
+            .push(amiga_operations::HunkBase { hunk, address });
+    }
+    let (data, address) = register_seeds(&target.reg)?;
+    run.data_registers = Some(data);
+    run.address_registers = Some(address);
+    Ok(run)
+}
+
+/// Parse every `--watch` a command was given.
+pub(crate) fn parse_watchpoints(specs: &[String]) -> Result<Vec<amiga_operations::WatchRange>> {
+    specs.iter().map(|spec| parse_watchpoint(spec)).collect()
+}
+
 /// Parse one `ACCESS:ADDR[:LENGTH]` watch specification.
 ///
 /// The command line parses the spelling; the operation validates the resulting range
@@ -125,11 +139,9 @@ pub(crate) fn parse_watchpoint(spec: &str) -> Result<amiga_operations::WatchRang
         _ => bail!("--watch expects ACCESS:ADDR[:LENGTH], with ACCESS r, w, or rw"),
     };
     let address_text = fields.next().context("--watch is missing its address")?;
-    let start = amiga_core::parse_u32(address_text)
-        .map_err(|message| anyhow::anyhow!("--watch address: {message}"))?;
+    let start = parse_number(address_text, "--watch address")?;
     let length = match fields.next() {
-        Some(text) => amiga_core::parse_u32(text)
-            .map_err(|message| anyhow::anyhow!("--watch length: {message}"))?,
+        Some(text) => parse_number(text, "--watch length")?,
         None => 1,
     };
     if fields.next().is_some() {
@@ -150,8 +162,7 @@ pub(crate) fn register_seeds(seeds: &[String]) -> Result<([u32; 8], [u32; 7])> {
         let (name, value) = seed
             .split_once('=')
             .with_context(|| format!("--reg expects NAME=VALUE, got {seed:?}"))?;
-        let value = amiga_core::parse_u32(value.trim())
-            .map_err(|message| anyhow::anyhow!("--reg {name}: {message}"))?;
+        let value = parse_number(value.trim(), &format!("--reg {name}"))?;
         let name = name.trim().to_ascii_lowercase();
         let index: usize = name
             .get(1..)
@@ -170,10 +181,8 @@ pub(crate) fn parse_hunk_base(spec: &str) -> Result<(u32, u32)> {
     let (hunk, address) = spec
         .split_once('=')
         .with_context(|| format!("--hunk-base expects HUNK=ADDR, got {spec:?}"))?;
-    let hunk = amiga_core::parse_u32(hunk.trim())
-        .map_err(|message| anyhow::anyhow!("--hunk-base hunk: {message}"))?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--hunk-base address: {message}"))?;
+    let hunk = parse_number(hunk.trim(), "--hunk-base hunk")?;
+    let address = parse_number(address.trim(), "--hunk-base address")?;
     Ok((hunk, address))
 }
 
@@ -220,22 +229,12 @@ pub(crate) fn print_trace(
             })
             .collect::<Vec<_>>()
             .join(" ");
-        let mut annotation = String::new();
-        if !deltas.is_empty() {
-            annotation.push_str(&deltas);
-        }
-        if !writes.is_empty() {
-            if !annotation.is_empty() {
-                annotation.push_str("  ");
-            }
-            let _ = write!(annotation, "W {writes}");
-        }
-        if !watched.is_empty() {
-            if !annotation.is_empty() {
-                annotation.push_str("  ");
-            }
-            let _ = write!(annotation, "WATCH {watched}");
-        }
+        let annotation = [("", deltas), ("W ", writes), ("WATCH ", watched)]
+            .into_iter()
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(label, text)| format!("{label}{text}"))
+            .collect::<Vec<_>>()
+            .join("  ");
         if annotation.is_empty() {
             row!(out, "{:08x}  {}", step.address, step.text);
         } else {
@@ -413,16 +412,7 @@ pub(crate) fn call_routine(
 
     let config = optional_config(config_override)?.map(|(_, config)| config);
     let base = target.base.resolve(config.as_ref());
-    let (load_origin, entry_offset) = match base {
-        Some(base) => {
-            let entry = target.entry.unwrap_or_else(|| base.default_entry());
-            let offset = entry
-                .checked_sub(base.origin)
-                .with_context(|| format!("entry {entry:#x} is below the mapped origin"))?;
-            (base.origin, offset)
-        }
-        None => (DEFAULT_SANDBOX_LOAD, target.entry.unwrap_or(0)),
-    };
+    let (load_origin, entry_offset) = sandbox_entry(target, base)?;
 
     // The reviewed contract of whatever is being called, if a project states
     // one. Read before the request is built, because it decides both whether
@@ -446,30 +436,10 @@ pub(crate) fn call_routine(
         refuse_unsupplied_arguments(signature, &target.reg, recipe.args.len())?;
     }
 
-    let mut run = amiga_operations::SandboxRunArguments::new(source_name.as_str())
-        .with_hunk(target.hunk)
-        .at_origin(load_origin)
-        .with_entry_offset(entry_offset)
-        .with_maximum_steps(target.max_steps);
-    run.stack = Some(amiga_operations::StackRegion {
-        base: target.stack_base,
-        size: target.stack_size,
-    });
-    for spec in &target.hunk_base {
-        let (hunk, address) = parse_hunk_base(spec)?;
-        run.hunk_bases
-            .push(amiga_operations::HunkBase { hunk, address });
-    }
-    let (data, address) = register_seeds(&target.reg)?;
-    run.data_registers = Some(data);
-    run.address_registers = Some(address);
+    let mut run = sandbox_run_arguments(source_name.as_str(), target, load_origin, entry_offset)?;
     run.trace = recipe.trace;
     run.stop_on_watch = watch.watch_stop;
-    run.watch = watch
-        .watch
-        .iter()
-        .map(|spec| parse_watchpoint(spec))
-        .collect::<Result<Vec<_>>>()?;
+    run.watch = parse_watchpoints(&watch.watch)?;
 
     let call = amiga_operations::SandboxCallArguments::new(run)
         .with_stack_arguments(recipe.args.clone())
@@ -587,14 +557,11 @@ pub(crate) fn call_routine(
         None => {
             let context =
                 amiga_operations::ExecutionContext::new(&sources).with_limits(sandbox_limits());
-            let outcome = amiga_operations::Router::execute(
-                &amiga_operations::RequestEnvelope::read(
-                    amiga_operations::OperationRequestDocument::EnvSandboxCall(call),
-                ),
+            let outcome = execute(
+                amiga_operations::OperationRequestDocument::EnvSandboxCall(call),
                 &context,
-            );
-            fail_on_errors(&outcome)
-                .with_context(|| format!("failed to call into {}", resolved.display()))?;
+            )
+            .with_context(|| format!("failed to call into {}", resolved.display()))?;
             let record = outcome
                 .env_sandbox_call()
                 .context("the call operation returned no result")?
@@ -617,11 +584,7 @@ pub(crate) fn call_routine(
                 ),
                 &context,
                 "golden record",
-                |outcome| {
-                    outcome
-                        .env_sandbox_call_export()
-                        .map(|export| export.plan.plan_sha256.clone())
-                },
+                |outcome| Some(&outcome.env_sandbox_call_export()?.plan),
             )?;
             let export = committed
                 .env_sandbox_call_export()
@@ -787,42 +750,17 @@ pub(crate) fn compare_records(
     json: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    // Every record has to resolve under one root, because the source resolver
-    // has one. Records from two directories are a real case and are refused by
-    // name rather than half-read: a comparison missing one of its sides would
-    // answer a question nobody asked.
-    let mut base: Option<PathBuf> = None;
-    let mut names = Vec::with_capacity(records.len());
-    for record in records {
-        let resolved = resolve_media_path(record)?;
-        let (root, name) = amiga_operations::split_host_path(&resolved)
-            .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-        match &base {
-            None => base = Some(root),
-            Some(first) if *first == root => {}
-            Some(first) => bail!(
-                "every record must live in one directory; {} is in {} but the first is in {}",
-                resolved.display(),
-                root.display(),
-                first.display()
-            ),
-        }
-        names.push(name.as_str().to_owned());
-    }
-    let base = base.context("no records to compare")?;
+    let (base, names) = split_compared_sources(records, "record")?;
 
     let mut arguments = amiga_operations::SandboxCompareArguments::of(names);
     arguments.maximum_differences = maximum_differences;
 
     let sources = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::EnvSandboxCompare(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).context("failed to compare the records")?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::EnvSandboxCompare(arguments),
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .context("failed to compare the records")?;
     let result = outcome
         .env_sandbox_compare()
         .context("the compare operation returned no result")?;
@@ -835,11 +773,12 @@ pub(crate) fn compare_records(
     }
 
     for (index, record) in result.records.iter().enumerate() {
-        // Shortened for reading, and by `get` rather than by slicing: a digest
-        // is always 64 characters, and a renderer that panics when one is not is
-        // a renderer that turns a surprising response into a crash.
-        let short = record.sha256.get(..16).unwrap_or(record.sha256.as_str());
-        row!(out, "[{index}] {} ({short})", record.name);
+        row!(
+            out,
+            "[{index}] {} ({})",
+            record.name,
+            short_digest(&record.sha256)
+        );
     }
     if !result.same_source {
         row!(
@@ -950,14 +889,11 @@ fn call_matrix(
         None => {
             let context =
                 amiga_operations::ExecutionContext::new(sources).with_limits(sandbox_limits());
-            let outcome = amiga_operations::Router::execute(
-                &amiga_operations::RequestEnvelope::read(
-                    amiga_operations::OperationRequestDocument::EnvSandboxMatrix(matrix),
-                ),
+            let outcome = execute(
+                amiga_operations::OperationRequestDocument::EnvSandboxMatrix(matrix),
                 &context,
-            );
-            fail_on_errors(&outcome)
-                .with_context(|| format!("failed to run the matrix over {}", resolved.display()))?;
+            )
+            .with_context(|| format!("failed to run the matrix over {}", resolved.display()))?;
             let result = outcome
                 .env_sandbox_matrix()
                 .context("the matrix operation returned no result")?
@@ -980,22 +916,13 @@ fn call_matrix(
                 ),
                 &context,
                 "sweep",
-                |outcome| {
-                    outcome
-                        .env_sandbox_matrix_export()
-                        .map(|export| export.plan.plan_sha256.clone())
-                },
+                |outcome| Some(&outcome.env_sandbox_matrix_export()?.plan),
             )?;
             let export = committed
                 .env_sandbox_matrix_export()
                 .context("the matrix export returned no result")?;
             let result = export.result.clone();
-            eprintln!(
-                "Wrote {} file(s) to {}",
-                export.plan.files.len(),
-                path.display()
-            );
-            eprintln!("Plan SHA-256: {}", export.plan.plan_sha256);
+            report_written(&export.plan, path);
             (committed, result)
         }
     };
@@ -1058,15 +985,11 @@ fn call_timeline(
         None => {
             let context =
                 amiga_operations::ExecutionContext::new(sources).with_limits(sandbox_limits());
-            let outcome = amiga_operations::Router::execute(
-                &amiga_operations::RequestEnvelope::read(
-                    amiga_operations::OperationRequestDocument::EnvSandboxTimeline(timeline),
-                ),
+            let outcome = execute(
+                amiga_operations::OperationRequestDocument::EnvSandboxTimeline(timeline),
                 &context,
-            );
-            fail_on_errors(&outcome).with_context(|| {
-                format!("failed to run the timeline over {}", resolved.display())
-            })?;
+            )
+            .with_context(|| format!("failed to run the timeline over {}", resolved.display()))?;
             let result = outcome
                 .env_sandbox_timeline()
                 .context("the timeline operation returned no result")?
@@ -1089,22 +1012,13 @@ fn call_timeline(
                 ),
                 &context,
                 "timeline",
-                |outcome| {
-                    outcome
-                        .env_sandbox_timeline_export()
-                        .map(|export| export.plan.plan_sha256.clone())
-                },
+                |outcome| Some(&outcome.env_sandbox_timeline_export()?.plan),
             )?;
             let export = committed
                 .env_sandbox_timeline_export()
                 .context("the timeline export returned no result")?;
             let result = export.result.clone();
-            eprintln!(
-                "Wrote {} file(s) to {}",
-                export.plan.files.len(),
-                path.display()
-            );
-            eprintln!("Plan SHA-256: {}", export.plan.plan_sha256);
+            report_written(&export.plan, path);
             (committed, result)
         }
     };
@@ -1153,14 +1067,11 @@ fn call_slice(
     arguments.maximum_depth = recipe.slice_depth;
 
     let context = amiga_operations::ExecutionContext::new(sources).with_limits(sandbox_limits());
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::EnvSandboxSlice(arguments),
-        ),
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::EnvSandboxSlice(arguments),
         &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to slice a run of {}", resolved.display()))?;
+    )
+    .with_context(|| format!("failed to slice a run of {}", resolved.display()))?;
     let slice = outcome
         .env_sandbox_slice()
         .context("the slice operation returned no result")?;
@@ -1222,8 +1133,7 @@ fn call_slice(
 fn parse_slice_seed(spec: &str) -> Result<amiga_operations::SliceSeedArgument> {
     if let Some(address) = spec.strip_prefix("mem:") {
         return Ok(amiga_operations::SliceSeedArgument::Memory {
-            address: amiga_core::parse_u32(address.trim())
-                .map_err(|message| anyhow::anyhow!("--slice memory address: {message}"))?,
+            address: parse_number(address.trim(), "--slice memory address")?,
         });
     }
     if let Some(rest) = spec.strip_prefix("at:") {
@@ -1240,8 +1150,7 @@ fn parse_slice_seed(spec: &str) -> Result<amiga_operations::SliceSeedArgument> {
             None => (rest, None),
         };
         return Ok(amiga_operations::SliceSeedArgument::Instruction {
-            address: amiga_core::parse_u32(address.trim())
-                .map_err(|message| anyhow::anyhow!("--slice address: {message}"))?,
+            address: parse_number(address.trim(), "--slice address")?,
             occurrence,
         });
     }
@@ -1312,10 +1221,8 @@ pub(crate) fn parse_map_spec(spec: &str) -> Result<(u32, usize)> {
     let (address, size) = spec
         .split_once(':')
         .with_context(|| format!("--map expects ADDR:SIZE, got {spec:?}"))?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--map address: {message}"))?;
-    let size = amiga_core::parse_u32(size.trim())
-        .map_err(|message| anyhow::anyhow!("--map size: {message}"))?;
+    let address = parse_number(address.trim(), "--map address")?;
+    let size = parse_number(size.trim(), "--map size")?;
     Ok((
         address,
         usize::try_from(size).context("--map size too large")?,
@@ -1331,19 +1238,12 @@ pub(crate) fn parse_poke_from_spec(spec: &str) -> Result<amiga_operations::Memor
     let (address, range) = spec
         .split_once('=')
         .with_context(|| format!("--poke-from expects ADDR=[HUNK/]OFF:LEN, got {spec:?}"))?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--poke-from address: {message}"))?;
+    let address = parse_number(address.trim(), "--poke-from address")?;
     let (offset, length) = range
         .split_once(':')
         .with_context(|| format!("--poke-from expects ADDR=[HUNK/]OFF:LEN, got {spec:?}"))?;
     let (hunk, offset) = match offset.split_once('/') {
-        Some((hunk, offset)) => (
-            Some(
-                amiga_core::parse_u32(hunk.trim())
-                    .map_err(|message| anyhow::anyhow!("--poke-from hunk: {message}"))?,
-            ),
-            offset,
-        ),
+        Some((hunk, offset)) => (Some(parse_number(hunk.trim(), "--poke-from hunk")?), offset),
         None => (None, offset),
     };
     Ok(amiga_operations::MemorySeed::from(
@@ -1351,10 +1251,8 @@ pub(crate) fn parse_poke_from_spec(spec: &str) -> Result<amiga_operations::Memor
         amiga_operations::SeedRange {
             source: None,
             hunk,
-            offset: amiga_core::parse_u32(offset.trim())
-                .map_err(|message| anyhow::anyhow!("--poke-from offset: {message}"))?,
-            length: amiga_core::parse_u32(length.trim())
-                .map_err(|message| anyhow::anyhow!("--poke-from length: {message}"))?,
+            offset: parse_number(offset.trim(), "--poke-from offset")?,
+            length: parse_number(length.trim(), "--poke-from length")?,
         },
     ))
 }
@@ -1427,8 +1325,7 @@ struct CallSources {
 /// refuses a symbolic link — which is why containment is decided against
 /// canonical *directories* while the file's own name is left for that walk.
 fn resolve_call_sources(image: &Path, specs: &[String]) -> Result<CallSources> {
-    let (image_base, image_name) = amiga_operations::split_host_path(image)
-        .with_context(|| format!("{} does not name a readable file", image.display()))?;
+    let (image_base, image_name) = split_source(image)?;
     let artifacts = specs
         .iter()
         .map(|spec| parse_poke_artifact_spec(spec))
@@ -1618,8 +1515,7 @@ fn source_name_under(
 fn parse_poke_artifact_spec(spec: &str) -> Result<PokeArtifact> {
     let shape = || format!("--poke-artifact expects ADDR=FILE@SHA256[:OFF:LEN], got {spec:?}");
     let (address, rest) = spec.split_once('=').with_context(shape)?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--poke-artifact address: {message}"))?;
+    let address = parse_number(address.trim(), "--poke-artifact address")?;
     // The file comes first and may itself contain `:` on some systems, so the
     // digest is what the range is measured from: everything after the `@` up to
     // the first `:` is the digest, and the rest is the range.
@@ -1629,17 +1525,14 @@ fn parse_poke_artifact_spec(spec: &str) -> Result<PokeArtifact> {
         None => (pinned, None),
     };
     let path = resolve_media_path(Path::new(file.trim()))?;
-    let (base, name) = amiga_operations::split_host_path(&path)
-        .with_context(|| format!("{} does not name a readable file", path.display()))?;
+    let (base, name) = split_source(&path)?;
     let range = match range {
         None => None,
         Some(range) => {
             let (offset, length) = range.split_once(':').with_context(shape)?;
             Some((
-                amiga_core::parse_u32(offset.trim())
-                    .map_err(|message| anyhow::anyhow!("--poke-artifact offset: {message}"))?,
-                amiga_core::parse_u32(length.trim())
-                    .map_err(|message| anyhow::anyhow!("--poke-artifact length: {message}"))?,
+                parse_number(offset.trim(), "--poke-artifact offset")?,
+                parse_number(length.trim(), "--poke-artifact length")?,
             ))
         }
     };
@@ -1691,13 +1584,7 @@ pub(crate) fn parse_interrupt_spec(spec: &str) -> Result<amiga_operations::Sched
                 None,
             )
         }
-        None => (
-            None,
-            Some(
-                amiga_core::parse_u32(handler)
-                    .map_err(|message| anyhow::anyhow!("--interrupt address: {message}"))?,
-            ),
-        ),
+        None => (None, Some(parse_number(handler, "--interrupt address")?)),
     };
     let (after, every) = match schedule.split_once(':') {
         Some((after, every)) => (after, Some(every)),
@@ -1706,15 +1593,9 @@ pub(crate) fn parse_interrupt_spec(spec: &str) -> Result<amiga_operations::Sched
     Ok(amiga_operations::ScheduledInterrupt {
         vector,
         address,
-        after_steps: Some(
-            amiga_core::parse_u32(after.trim())
-                .map_err(|message| anyhow::anyhow!("--interrupt after: {message}"))?,
-        ),
+        after_steps: Some(parse_number(after.trim(), "--interrupt after")?),
         every_steps: every
-            .map(|every| {
-                amiga_core::parse_u32(every.trim())
-                    .map_err(|message| anyhow::anyhow!("--interrupt every: {message}"))
-            })
+            .map(|every| parse_number(every.trim(), "--interrupt every"))
             .transpose()?,
         deliveries: None,
         frame,
@@ -1733,10 +1614,8 @@ pub(crate) fn parse_save_spec(spec: &str) -> Result<amiga_operations::MemoryExpo
     let (address, length) = range
         .split_once(':')
         .with_context(|| format!("--save expects NAME=ADDR:LEN, got {spec:?}"))?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--save {name} address: {message}"))?;
-    let length = amiga_core::parse_u32(length.trim())
-        .map_err(|message| anyhow::anyhow!("--save {name} length: {message}"))?;
+    let address = parse_number(address.trim(), &format!("--save {name} address"))?;
+    let length = parse_number(length.trim(), &format!("--save {name} length"))?;
     Ok(amiga_operations::MemoryExport {
         address,
         length,
@@ -1749,8 +1628,7 @@ pub(crate) fn parse_poke_spec(spec: &str) -> Result<(u32, Vec<u8>)> {
     let (address, digits) = spec
         .split_once('=')
         .with_context(|| format!("--poke expects ADDR=HEX, got {spec:?}"))?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--poke address: {message}"))?;
+    let address = parse_number(address.trim(), "--poke address")?;
     let data =
         hex::decode(digits.trim()).with_context(|| format!("--poke {address:#x}: invalid hex"))?;
     Ok((address, data))

@@ -127,7 +127,7 @@ pub fn fixed_point_hints(analysis: &ControlFlowAnalysis) -> Vec<FixedPointHint> 
     };
     let mut hints = Vec::new();
     for (index, decoded) in instructions.iter().enumerate() {
-        let isa = Isa::from(decoded.instruction.opcode);
+        let isa = decoded.isa();
         let operands = decoded.instruction.operands;
         let (register, kind, backwards) = if let Some(register) = mul_register(isa, operands) {
             (register, FixedPointKind::ScaledMultiply, false)
@@ -153,10 +153,8 @@ pub fn fixed_point_hints(analysis: &ControlFlowAnalysis) -> Vec<FixedPointHint> 
             }) {
                 break;
             }
-            if let Some(shift) = scaling_shift(
-                Isa::from(candidate.instruction.opcode),
-                candidate.instruction.operands,
-            ) && shift.register == register
+            if let Some(shift) = scaling_shift(candidate.isa(), candidate.instruction.operands)
+                && shift.register == register
                 && shift.right != backwards
             {
                 hints.push(FixedPointHint {
@@ -198,10 +196,9 @@ pub fn clamp_hints(analysis: &ControlFlowAnalysis) -> Vec<ClampHint> {
         else {
             continue;
         };
-        if let Some((size, register, bound)) = immediate_compare(
-            Isa::from(compare.instruction.opcode),
-            compare.instruction.operands,
-        ) && let Some((kind, target)) = clamp_branch(branch.address, branch.instruction.operands)
+        if let Some((size, register, bound)) =
+            immediate_compare(compare.isa(), compare.instruction.operands)
+            && let Some((kind, target)) = clamp_branch(branch.address, branch.instruction.operands)
             && assigned_size == size
             && assigned_register == register
             && assigned_bound == bound
@@ -217,10 +214,9 @@ pub fn clamp_hints(analysis: &ControlFlowAnalysis) -> Vec<ClampHint> {
             });
             continue;
         }
-        if let Some((size, register)) = arithmetic_destination(
-            Isa::from(compare.instruction.opcode),
-            compare.instruction.operands,
-        ) && assigned_size == size
+        if let Some((size, register)) =
+            arithmetic_destination(compare.isa(), compare.instruction.operands)
+            && assigned_size == size
             && assigned_register == register
             && overflow_skip(branch.address, branch.instruction.operands)
                 .is_some_and(|target| target >= assignment.end)
@@ -464,7 +460,7 @@ fn update_scales(scales: &mut [Option<u8>; 8], decoded: &DecodedInstruction) {
         }
         return;
     }
-    let isa = Isa::from(decoded.instruction.opcode);
+    let isa = decoded.isa();
     let operands = decoded.instruction.operands;
     // No calling convention is proved here: a callee or trap handler may
     // replace any register, including those outside the usual scratch set.

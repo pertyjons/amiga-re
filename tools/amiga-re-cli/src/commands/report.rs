@@ -17,6 +17,7 @@ const REPORT_SCHEMA: &str = "amiga-re.semantic-report";
 /// Compose the full fact list for a prepared analysis: collected facts plus
 /// relocation facts for the analyzed hunk and config-symbol facts that map
 /// into it.
+///
 /// The fact list for an analysis, from `analysis.code.facts`.
 ///
 /// What stays here is the *config's* symbols. They are this frontend's table,
@@ -31,7 +32,7 @@ pub(crate) fn compose_facts(
     library: Option<amiga_disasm::Library>,
     base_register: u8,
 ) -> Result<Vec<Fact>> {
-    let name = amiga_operations::SourceName::parse("analysis-input")?;
+    let (name, sources) = prepared.as_source()?;
     let mut arguments = amiga_operations::CodeFactsArguments::new(name.as_str())
         .from_entries(prepared.entries.clone())
         .through_register(base_register)
@@ -54,18 +55,11 @@ pub(crate) fn compose_facts(
         arguments = arguments.with_default_library(library.as_str());
     }
 
-    let sources = amiga_operations::InMemorySourceResolver::new(
-        amiga_operations::ResolvedSource::new(name, prepared.bytes.clone().into()),
-    );
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeFacts(arguments),
-        ),
-        &context,
-    );
-    crate::commands::fail_on_errors(&outcome)
-        .with_context(|| format!("failed to compose facts for {}", prepared.source_label()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeFacts(arguments),
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .with_context(|| format!("failed to compose facts for {}", prepared.source_label()))?;
     let composed = outcome
         .analysis_code_facts()
         .context("the fact composition returned no result")?;
@@ -743,15 +737,9 @@ fn preview_text(preview: &amiga_disasm::DataPreview) -> String {
         amiga_disasm::DataPreview::Text { text, truncated } => {
             format!("\"{text}\"{}", more(*truncated))
         }
-        amiga_disasm::DataPreview::Pointers { offsets, truncated } => format!(
-            "[{}]{}",
-            offsets
-                .iter()
-                .map(|offset| format!("{offset:#x}"))
-                .collect::<Vec<_>>()
-                .join(", "),
-            more(*truncated)
-        ),
+        amiga_disasm::DataPreview::Pointers { offsets, truncated } => {
+            format!("[{}]{}", offset_list(offsets), more(*truncated))
+        }
         amiga_disasm::DataPreview::Bytes { bytes, truncated } => {
             format!("{}{}", hex::encode(bytes), more(*truncated))
         }
@@ -1037,7 +1025,6 @@ pub(crate) fn disasm_report(
     match format {
         "text" => print_document(&render_text(
             &prepared,
-            target,
             &filtered,
             &summaries,
             &stats,
@@ -1047,15 +1034,7 @@ pub(crate) fn disasm_report(
         "json" => row!(
             out,
             "{}",
-            render_json(
-                &prepared,
-                target,
-                &filtered,
-                &summaries,
-                &stats,
-                &provenance,
-                dot
-            )?
+            render_json(&prepared, &filtered, &summaries, &stats, &provenance, dot)?
         ),
         other => bail!("unknown --format {other:?} (use text or json)"),
     }
@@ -1365,7 +1344,6 @@ fn file_range_text(map: &amiga_core::AddressMap) -> String {
 
 fn render_text(
     prepared: &Prepared,
-    _target: &DisasmTargetArgs,
     filtered: &amiga_disasm::Filtered,
     summaries: &[amiga_disasm::FunctionSummary],
     stats: &ReportStats,
@@ -1382,12 +1360,7 @@ fn render_text(
     )?;
     writeln!(text, "; Source SHA-256: {}", provenance.source_sha256)?;
     let map = prepared.address_map();
-    let entries = prepared
-        .entries
-        .iter()
-        .map(|offset| format!("{offset:#x}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let entries = offset_list(&prepared.entries);
     match prepared.region() {
         amiga_operations::CodeRegion::Hunk => writeln!(
             text,
@@ -1774,12 +1747,7 @@ fn summary_lines(resolver: &Resolver<'_>, summary: &amiga_disasm::FunctionSummar
     if !summary.unresolved_exits.is_empty() {
         lines.push(format!(
             "unresolved exits at {}",
-            summary
-                .unresolved_exits
-                .iter()
-                .map(|site| format!("{site:#x}"))
-                .collect::<Vec<_>>()
-                .join(", ")
+            offset_list(&summary.unresolved_exits)
         ));
     }
     match summary.leaf {
@@ -2063,7 +2031,6 @@ pub(crate) fn describe(resolver: &Resolver<'_>, fact: &Fact) -> String {
 
 fn render_json(
     prepared: &Prepared,
-    _target: &DisasmTargetArgs,
     filtered: &amiga_disasm::Filtered,
     summaries: &[amiga_disasm::FunctionSummary],
     stats: &ReportStats,

@@ -15,59 +15,24 @@
 //! dimensions without repeating the arithmetic. Incorrect candidates would send a
 //! reader looking for a bitmap that is not there.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedBitmapDetect, NormalizedIlbmDecode};
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
     BitmapDetectResult, EntropyBlock, GeometryCandidate, IlbmDecodeResult, IlbmMasking,
-    OperationOutcome, OperationResult, RegionClass, SourcePin, StrideScore,
+    OperationResult, RegionClass, SourcePin, StrideScore,
 };
-use crate::source::{ResolvedSource, SourceError};
-
-fn resolve(
-    source: &crate::normalize::NormalizedSource,
-    maximum_input_bytes: u64,
-    context: &ExecutionContext<'_>,
-) -> Result<ResolvedSource, Diagnostic> {
-    context
-        .resolve_source(source, maximum_input_bytes)
-        .map_err(|error| {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            Diagnostic::error(code, error.to_string())
-        })
-}
-
-fn refused(name: OperationName, diagnostics: Vec<Diagnostic>, digest: String) -> OperationOutcome {
-    OperationOutcome {
-        operation: name,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    }
-}
 
 pub(crate) fn ilbm(
     request: &NormalizedIlbmDecode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return refused(OperationName::GraphicsIlbmDecode, diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let decoded = match amiga_iff::decode_ilbm(source.bytes()) {
         Ok(decoded) => decoded,
@@ -75,11 +40,10 @@ pub(crate) fn ilbm(
             // HAM, HAM8 and EHB arrive here, refused by name. Precision is the
             // point: a decode that produced flat indices for them would look
             // plausible and be wrong.
-            diagnostics.push(Diagnostic::error(
+            return Err(Diagnostic::error(
                 DiagnosticCode::GraphicsPlanarUndecodable,
                 error.to_string(),
             ));
-            return refused(OperationName::GraphicsIlbmDecode, diagnostics, digest);
         }
     };
     events.emit(OperationEvent::Progress {
@@ -99,10 +63,7 @@ pub(crate) fn ilbm(
     }
 
     let result = IlbmDecodeResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         width: decoded.image.width as u32,
         height: decoded.image.height as u32,
         planes: decoded.image.planes,
@@ -119,29 +80,19 @@ pub(crate) fn ilbm(
         aspect: [decoded.aspect.0, decoded.aspect.1],
         palette: decoded.palette,
     };
-    OperationOutcome {
-        operation: OperationName::GraphicsIlbmDecode,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::GraphicsIlbmDecode(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::GraphicsIlbmDecode(result)),
+    ))
 }
 
 pub(crate) fn detect(
     request: &NormalizedBitmapDetect,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return refused(OperationName::GraphicsBitmapDetect, diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let start = request.offset as usize;
     let region = match request.length {
@@ -151,25 +102,22 @@ pub(crate) fn detect(
         None => source.bytes().get(start..),
     };
     let Some(region) = region else {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::SourceRangeOutsideSource,
-                match request.length {
-                    Some(length) => format!(
-                        "region [{:#x}..+{length:#x}) is outside the {}-byte source",
-                        request.offset,
-                        source.size()
-                    ),
-                    None => format!(
-                        "offset {:#x} is past the end of the {}-byte source",
-                        request.offset,
-                        source.size()
-                    ),
-                },
-            )
-            .at("$.request.arguments.offset"),
-        );
-        return refused(OperationName::GraphicsBitmapDetect, diagnostics, digest);
+        return Err(Diagnostic::error(
+            DiagnosticCode::SourceRangeOutsideSource,
+            match request.length {
+                Some(length) => format!(
+                    "region [{:#x}..+{length:#x}) is outside the {}-byte source",
+                    request.offset,
+                    source.size()
+                ),
+                None => format!(
+                    "offset {:#x} is past the end of the {}-byte source",
+                    request.offset,
+                    source.size()
+                ),
+            },
+        )
+        .at("$.request.arguments.offset"));
     };
 
     let mut blocks = amiga_hw::detect::entropy_map(region, request.block as usize);
@@ -220,10 +168,7 @@ pub(crate) fn detect(
     }
 
     let result = BitmapDetectResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         offset: request.offset,
         length: region.len() as u64,
         block: request.block,
@@ -263,11 +208,8 @@ pub(crate) fn detect(
             })
             .collect(),
     };
-    OperationOutcome {
-        operation: OperationName::GraphicsBitmapDetect,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::GraphicsBitmapDetect(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::GraphicsBitmapDetect(result)),
+    ))
 }

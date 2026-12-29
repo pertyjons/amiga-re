@@ -6,11 +6,9 @@ use super::*;
 /// typed result.
 pub(crate) fn adf_list(path: &Path, max_entries: Option<usize>) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
 
-    let mut arguments = amiga_operations::AdfListArguments::new(name.as_str());
+    let mut arguments = amiga_operations::AdfListArguments::new(source.name());
     if let Some(entries) = max_entries {
         arguments = arguments.with_maximum_entries(entries);
     }
@@ -18,14 +16,12 @@ pub(crate) fn adf_list(path: &Path, max_entries: Option<usize>) -> Result<()> {
         max_entries.unwrap_or(amiga_operations::limits::DEFAULT_MAXIMUM_ENTRIES),
     );
 
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver).with_limits(limits);
-    let request = amiga_operations::RequestEnvelope::read(
+    let context = source.context().with_limits(limits);
+    let outcome = execute(
         amiga_operations::OperationRequestDocument::ContainerAdfList(arguments),
-    );
-
-    let outcome = amiga_operations::Router::execute(&request, &context);
-    fail_on_errors(&outcome).with_context(|| format!("failed to list {}", resolved.display()))?;
+        &context,
+    )
+    .with_context(|| format!("failed to list {}", source.path.display()))?;
     let listing = outcome
         .container_adf_list()
         .context("the listing operation returned no result")?;
@@ -69,58 +65,41 @@ pub(crate) fn adf_list(path: &Path, max_entries: Option<usize>) -> Result<()> {
 /// checks — this only removes the round trip.
 pub(crate) fn adf_extract(source: &Path, output: &Path, force: bool) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(source)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(source)?;
     let (output_base, output_name) = split_output_path(output)?;
 
     // `--force` picks a replacing policy; without it the destination must not
     // exist. Which of the two replacing policies applied is recorded in the
     // plan, so provenance is no longer ambiguous about why it was allowed.
-    let policy = if force {
-        amiga_operations::OutputPolicy::ReplaceMatchingProvenance
-    } else {
-        amiga_operations::OutputPolicy::CreateOnly
-    };
-    let arguments = amiga_operations::ContainerExtractArguments::new(
-        source_name.as_str(),
-        output_name.as_str(),
-    )
-    .with_policy(policy);
+    let policy = output_policy(force);
+    let arguments =
+        amiga_operations::ContainerExtractArguments::new(source.name(), output_name.as_str())
+            .with_policy(policy);
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
 
-    let mut prepare = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::ContainerAdfExtract(arguments.clone()),
-    );
-    prepare.execution.mode = amiga_operations::ExecutionMode::Prepare;
-    let prepared = amiga_operations::Router::execute(&prepare, &context);
-    fail_on_errors(&prepared)
-        .with_context(|| format!("failed to extract {}", resolved.display()))?;
+    let document = amiga_operations::OperationRequestDocument::ContainerAdfExtract(arguments);
+    let prepared = execute_as(
+        amiga_operations::ExecutionMode::Prepare,
+        document.clone(),
+        &context,
+    )
+    .with_context(|| format!("failed to extract {}", source.path.display()))?;
     let extraction = prepared
         .container_extract()
         .context("the extraction operation produced no plan")?;
     let plan = extraction.plan.clone();
     let unreadable = extraction.unreadable.clone();
 
-    let mut commit = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::ContainerAdfExtract(arguments),
-    );
-    commit.execution.mode = amiga_operations::ExecutionMode::CommitReviewed {
-        approved_plan_sha256: plan.plan_sha256.clone(),
-    };
-    let committed = amiga_operations::Router::execute(&commit, &context);
-    fail_on_errors(&committed)
-        .with_context(|| format!("failed to extract {}", resolved.display()))?;
+    execute_as(approve(&plan.plan_sha256), document, &context)
+        .with_context(|| format!("failed to extract {}", source.path.display()))?;
 
     row!(
         out,
         "Extracted {} files from {} to {}",
         plan.files.len(),
-        resolved.display(),
+        source.path.display(),
         output.display(),
     );
     row!(out, "Plan SHA-256: {}", plan.plan_sha256);
@@ -136,7 +115,7 @@ pub(crate) fn adf_extract(source: &Path, output: &Path, force: bool) -> Result<(
             "{} of {} file(s) on {} are damaged and were not extracted: {}",
             unreadable.len(),
             plan.files.len() + unreadable.len(),
-            resolved.display(),
+            source.path.display(),
             unreadable
                 .iter()
                 .map(|member| member.path.as_str())
@@ -185,6 +164,7 @@ pub(crate) fn split_output_path(
 /// an ordinary 32-bit count as a 16-bit one and shift every record after it. The
 /// rewriter proves its own output by re-parsing it, and this reports what that
 /// parse found so the count is the toolkit's reading rather than the file's claim.
+///
 /// Run `analysis.hunk.normalize.export` through the shared router.
 ///
 /// The refusal of an image that already parses is the operation's now, not this
@@ -193,31 +173,23 @@ pub(crate) fn split_output_path(
 /// shift every record after the first into a file that looks finished.
 pub(crate) fn hunk_normalize(path: &Path, output: &Path, force: bool) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let arguments = amiga_operations::HunkNormalizeExportArguments::new(
-        amiga_operations::HunkNormalizeArguments::new(source_name.as_str()),
+        amiga_operations::HunkNormalizeArguments::new(source.name()),
         destination.as_str(),
     )
     .with_file_name(file_name)
     .with_policy(output_policy(force));
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::AnalysisHunkNormalizeExport(arguments),
         &context,
         "normalization",
-        |outcome| {
-            outcome
-                .analysis_hunk_normalize_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.analysis_hunk_normalize_export()?.plan),
     )?;
     let export = committed
         .analysis_hunk_normalize_export()
@@ -262,20 +234,14 @@ pub(crate) fn hunk_list(path: &Path) -> Result<()> {
 /// separate parses. One request now; what differs is only which part of the
 /// answer each command renders.
 pub(crate) fn hunk_listing(path: &Path) -> Result<amiga_operations::HunkListResult> {
-    let resolved = resolve_media_path(path)?;
-    let (base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisHunkList(
-                amiga_operations::HunkListArguments::new(name.as_str()),
-            ),
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisHunkList(
+            amiga_operations::HunkListArguments::new(source.name()),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to read {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to read {}", source.path.display()))?;
     let list = outcome
         .analysis_hunk_list()
         .context("the hunk listing returned no result")?
@@ -289,20 +255,14 @@ pub(crate) fn hunk_listing(path: &Path) -> Result<amiga_operations::HunkListResu
 /// Run `env.boot.info` through the shared router and render its result.
 pub(crate) fn boot_info(path: &Path) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::EnvBootInfo(
-                amiga_operations::BootInfoArguments::new(name.as_str()),
-            ),
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::EnvBootInfo(
+            amiga_operations::BootInfoArguments::new(source.name()),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to read {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to read {}", source.path.display()))?;
     let info = outcome
         .env_boot_info()
         .context("the boot operation returned no result")?;
@@ -348,21 +308,14 @@ pub(crate) fn boot_info(path: &Path) -> Result<()> {
 /// the operation returned together.
 pub(crate) fn boot_disasm(path: &Path) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeFacts(
-                amiga_operations::CodeFactsArguments::new(name.as_str()).in_boot_block(),
-            ),
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeFacts(
+            amiga_operations::CodeFactsArguments::new(source.name()).in_boot_block(),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to disassemble {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to disassemble {}", source.path.display()))?;
     let facts = outcome
         .analysis_code_facts()
         .context("the fact composition returned no result")?;
@@ -412,34 +365,21 @@ pub(crate) fn boot_trace(
     force: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let fd_names = config_fd_names(config_override)?;
 
-    let arguments = amiga_operations::BootTraceArguments::new(source_name.as_str())
+    let arguments = amiga_operations::BootTraceArguments::new(source.name())
         .with_maximum_steps(max_steps)
-        .watching(
-            watch
-                .iter()
-                .map(|spec| parse_watchpoint(spec))
-                .collect::<Result<Vec<_>>>()?,
-            watch_stop,
-        );
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
+        .watching(parse_watchpoints(watch)?, watch_stop);
 
     let (trace, plan_digest) = match output {
         None => {
-            let context =
-                amiga_operations::ExecutionContext::new(&sources).with_limits(sandbox_limits());
-            let outcome = amiga_operations::Router::execute(
-                &amiga_operations::RequestEnvelope::read(
-                    amiga_operations::OperationRequestDocument::EnvBootTrace(arguments),
-                ),
+            let context = source.context().with_limits(sandbox_limits());
+            let outcome = execute(
+                amiga_operations::OperationRequestDocument::EnvBootTrace(arguments),
                 &context,
-            );
-            fail_on_errors(&outcome)
-                .with_context(|| format!("failed to boot {}", resolved.display()))?;
+            )
+            .with_context(|| format!("failed to boot {}", source.path.display()))?;
             let trace = outcome
                 .env_boot_trace()
                 .context("the boot operation returned no result")?
@@ -450,7 +390,8 @@ pub(crate) fn boot_trace(
         Some(directory) => {
             let (output_base, destination) = split_output_path(directory)?;
             let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-            let context = amiga_operations::ExecutionContext::new(&sources)
+            let context = source
+                .context()
                 .with_destinations(&destinations)
                 .with_limits(sandbox_limits());
             let committed = commit_reviewed(
@@ -463,11 +404,7 @@ pub(crate) fn boot_trace(
                 ),
                 &context,
                 "boot trace",
-                |outcome| {
-                    outcome
-                        .env_boot_trace_export()
-                        .map(|export| export.plan.plan_sha256.clone())
-                },
+                |outcome| Some(&outcome.env_boot_trace_export()?.plan),
             )?;
             let export = committed
                 .env_boot_trace_export()

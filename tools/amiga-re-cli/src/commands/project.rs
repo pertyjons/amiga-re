@@ -38,7 +38,7 @@ fn resolve_project(path: Option<&Path>) -> Result<PathBuf> {
 /// `project.check`'s semantic rules ask whether a digest is *present*, not how
 /// long it is. A hand-edited short digest therefore reached a listing and
 /// panicked it, on a project the reader had not written.
-fn short_digest(digest: &str) -> &str {
+pub(crate) fn short_digest(digest: &str) -> &str {
     digest.get(..16).unwrap_or(digest)
 }
 
@@ -64,6 +64,61 @@ fn split_project_path(path: &Path) -> Result<(PathBuf, String)> {
     Ok((base, name))
 }
 
+/// The project a command is about, and what the router needs to read it.
+pub(crate) struct HostProject {
+    /// The path the user named or discovery found, for messages.
+    pub(crate) root: PathBuf,
+    /// The directory every source of a project request is resolved against.
+    pub(crate) base: PathBuf,
+    /// The identity a request names the project by, under `base`.
+    name: String,
+    resolver: amiga_operations::FilesystemSourceResolver,
+}
+
+impl HostProject {
+    /// The project at `path`, or the one the working directory is in.
+    pub(crate) fn locate(path: Option<&Path>) -> Result<Self> {
+        Self::at(resolve_project(path)?)
+    }
+
+    fn at(root: PathBuf) -> Result<Self> {
+        let (base, name) = split_project_path(&root)?;
+        Ok(Self {
+            root,
+            resolver: amiga_operations::FilesystemSourceResolver::new(&base),
+            base,
+            name,
+        })
+    }
+
+    /// Execute a request about this project, naming it the way every one of
+    /// them does: through the envelope's locator rather than an argument.
+    fn run(
+        &self,
+        mode: amiga_operations::ExecutionMode,
+        document: amiga_operations::OperationRequestDocument,
+    ) -> amiga_operations::OperationOutcome {
+        let mut envelope = amiga_operations::RequestEnvelope::read(document);
+        envelope.project = Some(amiga_operations::ProjectLocator::Path {
+            path: self.name.clone(),
+        });
+        envelope.execution.mode = mode;
+        let context = amiga_operations::ExecutionContext::new(&self.resolver);
+        amiga_operations::Router::execute(&envelope, &context)
+    }
+
+    /// [`Self::run`], failing on the errors the outcome reports.
+    pub(crate) fn execute(
+        &self,
+        mode: amiga_operations::ExecutionMode,
+        document: amiga_operations::OperationRequestDocument,
+    ) -> Result<amiga_operations::OperationOutcome> {
+        let outcome = self.run(mode, document);
+        fail_on_errors(&outcome)?;
+        Ok(outcome)
+    }
+}
+
 /// Run `project.check` through the shared router.
 ///
 /// A project with non-fatal problems still loads, but this check exits non-zero to
@@ -71,20 +126,15 @@ fn split_project_path(path: &Path) -> Result<(PathBuf, String)> {
 /// operation.
 pub(crate) fn project_check(path: Option<&Path>) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let (base, name) = split_project_path(&root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-
-    let mut envelope = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::ProjectCheck(
-            amiga_operations::ProjectArguments::default(),
-        ),
-    );
-    envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name });
-
-    let outcome = amiga_operations::Router::execute(&envelope, &context);
-    fail_on_errors(&outcome).with_context(|| format!("failed to check {}", root.display()))?;
+    let project = HostProject::locate(path)?;
+    let outcome = project
+        .execute(
+            amiga_operations::ExecutionMode::Read,
+            amiga_operations::OperationRequestDocument::ProjectCheck(
+                amiga_operations::ProjectArguments::default(),
+            ),
+        )
+        .with_context(|| format!("failed to check {}", project.root.display()))?;
     let check = outcome
         .project_check()
         .context("the check operation returned no result")?;
@@ -123,11 +173,15 @@ pub(crate) fn project_check(path: Option<&Path>) -> Result<()> {
 /// frontend's. Every id, digest, and count under them is the operation's.
 pub(crate) fn project_show(path: Option<&Path>) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let outcome = route_project(&root, |arguments| {
-        amiga_operations::OperationRequestDocument::ProjectDescribe(arguments)
-    })?;
-    fail_on_errors(&outcome).with_context(|| format!("failed to load {}", root.display()))?;
+    let host = HostProject::locate(path)?;
+    let outcome = host
+        .execute(
+            amiga_operations::ExecutionMode::Read,
+            amiga_operations::OperationRequestDocument::ProjectDescribe(
+                amiga_operations::ProjectArguments::default(),
+            ),
+        )
+        .with_context(|| format!("failed to load {}", host.root.display()))?;
     let project = outcome
         .project_describe()
         .context("the project summary returned no result")?;
@@ -295,22 +349,6 @@ fn project_resource_target(target: &amiga_operations::ProjectResourceTarget) -> 
     }
 }
 
-/// Execute a project-backed read, naming the project the way every one of them
-/// does: through the envelope's locator rather than an argument.
-fn route_project(
-    root: &Path,
-    build: impl FnOnce(amiga_operations::ProjectArguments) -> amiga_operations::OperationRequestDocument,
-) -> Result<amiga_operations::OperationOutcome> {
-    let (base, name) = split_project_path(root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let mut envelope = amiga_operations::RequestEnvelope::read(build(
-        amiga_operations::ProjectArguments::default(),
-    ));
-    envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name });
-    Ok(amiga_operations::Router::execute(&envelope, &context))
-}
-
 /// Print one bundled schema, or emit the whole set.
 ///
 /// The schemas are compiled into the binary. `--output` writes *copies* for an
@@ -371,24 +409,19 @@ pub(crate) fn project_schema(
 /// no verify at all.
 pub(crate) fn project_verify(path: Option<&Path>) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let (base, name) = split_project_path(&root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-
-    let mut envelope = amiga_operations::RequestEnvelope::read(
+    let project = HostProject::locate(path)?;
+    let outcome = project.run(
+        amiga_operations::ExecutionMode::Read,
         amiga_operations::OperationRequestDocument::ProjectVerify(
             amiga_operations::ProjectArguments::default(),
         ),
     );
-    envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name });
-
-    let outcome = amiga_operations::Router::execute(&envelope, &context);
     // A contradiction is reported as an error diagnostic *and* in the result, so
     // the listing below has to be printed before the failure is raised: the
     // point of a verify is what it found, not that it failed.
     let Some(report) = outcome.project_verify() else {
-        fail_on_errors(&outcome).with_context(|| format!("failed to verify {}", root.display()))?;
+        fail_on_errors(&outcome)
+            .with_context(|| format!("failed to verify {}", project.root.display()))?;
         bail!("the verify operation returned no result");
     };
 
@@ -473,17 +506,13 @@ pub(crate) fn project_inventory(directory: &Path) -> Result<()> {
     let (base, name) = amiga_operations::split_host_path(&absolute)
         .with_context(|| format!("{} does not name a directory", directory.display()))?;
     let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::ProjectInventory(
-                amiga_operations::ProjectInventoryArguments::new(name.as_str()),
-            ),
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::ProjectInventory(
+            amiga_operations::ProjectInventoryArguments::new(name.as_str()),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to inventory {}", directory.display()))?;
+        &amiga_operations::ExecutionContext::new(&resolver),
+    )
+    .with_context(|| format!("failed to inventory {}", directory.display()))?;
     let inventory = outcome
         .project_inventory()
         .context("the inventory returned no result")?;
@@ -539,11 +568,13 @@ pub(crate) fn project_annotations(
              until you say what it is an offset into"
         ),
     };
-    let outcome = route_project(&root, |_| {
-        amiga_operations::OperationRequestDocument::ProjectAnnotations(arguments.clone())
-    })?;
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to read annotations from {}", root.display()))?;
+    let project = HostProject::at(root)?;
+    let outcome = project
+        .execute(
+            amiga_operations::ExecutionMode::Read,
+            amiga_operations::OperationRequestDocument::ProjectAnnotations(arguments),
+        )
+        .with_context(|| format!("failed to read annotations from {}", project.root.display()))?;
     let annotations = outcome
         .project_annotations()
         .context("the annotation listing returned no result")?;
@@ -665,26 +696,14 @@ pub(crate) fn project_annotations(
 /// so an edit made while the review was open is refused rather than discarded.
 fn run_edit(path: Option<&Path>, edit: amiga_operations::ProjectEdit, dry_run: bool) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let (base, name) = split_project_path(&root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
+    let project = HostProject::locate(path)?;
     let document = amiga_operations::OperationRequestDocument::ProjectEdit(
         amiga_operations::ProjectEditArguments::new(vec![edit]),
     );
-    let envelope = |mode| {
-        let mut envelope = amiga_operations::RequestEnvelope::read(document.clone());
-        envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name.clone() });
-        envelope.execution.mode = mode;
-        envelope
-    };
 
-    let prepared = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::Prepare),
-        &context,
-    );
-    fail_on_errors(&prepared)
-        .with_context(|| format!("failed to plan the edit to {}", root.display()))?;
+    let prepared = project
+        .execute(amiga_operations::ExecutionMode::Prepare, document.clone())
+        .with_context(|| format!("failed to plan the edit to {}", project.root.display()))?;
     let plan = prepared
         .project_edit()
         .context("the edit operation produced no plan")?;
@@ -727,14 +746,9 @@ fn run_edit(path: Option<&Path>, edit: amiga_operations::ProjectEdit, dry_run: b
     // The digest the plan just produced is what authorizes the write. Preparing
     // twice is not waste, it is the check: anything that changed between the
     // two comes back as a conflict rather than as a surprise write.
-    let committed = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::CommitReviewed {
-            approved_plan_sha256: plan.plan_sha256.clone(),
-        }),
-        &context,
-    );
-    fail_on_errors(&committed)
-        .with_context(|| format!("failed to write the edit to {}", root.display()))?;
+    let committed = project
+        .execute(approve(&plan.plan_sha256), document)
+        .with_context(|| format!("failed to write the edit to {}", project.root.display()))?;
     let applied = committed
         .project_edit()
         .context("the edit operation produced no plan")?;
@@ -974,26 +988,13 @@ pub(crate) fn project_resource_write(
 /// what makes the file reproducible rather than a one-off.
 pub(crate) fn project_resource_export(path: Option<&Path>, resource: &str) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let (base, name) = split_project_path(&root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let envelope = |mode| {
-        let mut envelope = amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::ProjectResourceExport(
-                amiga_operations::ResourceExportArguments::new(resource),
-            ),
-        );
-        envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name.clone() });
-        envelope.execution.mode = mode;
-        envelope
-    };
-
-    let prepared = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::Prepare),
-        &context,
+    let project = HostProject::locate(path)?;
+    let document = amiga_operations::OperationRequestDocument::ProjectResourceExport(
+        amiga_operations::ResourceExportArguments::new(resource),
     );
-    fail_on_errors(&prepared)
+
+    let prepared = project
+        .execute(amiga_operations::ExecutionMode::Prepare, document.clone())
         .with_context(|| format!("failed to plan the export of {resource}"))?;
     let plan = prepared
         .project_resource_export()
@@ -1007,13 +1008,9 @@ pub(crate) fn project_resource_export(path: Option<&Path>, resource: &str) -> Re
         plan.media_type
     );
 
-    let committed = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::CommitReviewed {
-            approved_plan_sha256: plan.plan.plan_sha256.clone(),
-        }),
-        &context,
-    );
-    fail_on_errors(&committed).with_context(|| format!("failed to export {resource}"))?;
+    let committed = project
+        .execute(approve(&plan.plan.plan_sha256), document)
+        .with_context(|| format!("failed to export {resource}"))?;
     let written = committed
         .project_resource_export()
         .context("the export operation produced no plan")?;
@@ -1072,26 +1069,14 @@ pub(crate) fn project_remove(path: Option<&Path>, id: &str, dry_run: bool) -> Re
 /// only the execution mode differs.
 pub(crate) fn project_format(path: Option<&Path>, check: bool) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let (base, name) = split_project_path(&root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let envelope = |mode| {
-        let mut envelope = amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::ProjectFormat(
-                amiga_operations::ProjectArguments::default(),
-            ),
-        );
-        envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name.clone() });
-        envelope.execution.mode = mode;
-        envelope
-    };
-
-    let prepared = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::Prepare),
-        &context,
+    let project = HostProject::locate(path)?;
+    let document = amiga_operations::OperationRequestDocument::ProjectFormat(
+        amiga_operations::ProjectArguments::default(),
     );
-    fail_on_errors(&prepared).with_context(|| format!("failed to load {}", root.display()))?;
+
+    let prepared = project
+        .execute(amiga_operations::ExecutionMode::Prepare, document.clone())
+        .with_context(|| format!("failed to load {}", project.root.display()))?;
     let plan = prepared
         .project_format()
         .context("the format operation produced no plan")?;
@@ -1109,13 +1094,9 @@ pub(crate) fn project_format(path: Option<&Path>, check: bool) -> Result<()> {
         return out.print();
     }
 
-    let committed = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::CommitReviewed {
-            approved_plan_sha256: plan.plan_sha256.clone(),
-        }),
-        &context,
-    );
-    fail_on_errors(&committed).with_context(|| format!("failed to format {}", root.display()))?;
+    let committed = project
+        .execute(approve(&plan.plan_sha256), document)
+        .with_context(|| format!("failed to format {}", project.root.display()))?;
     let applied = committed
         .project_format()
         .context("the format operation produced no plan")?;
@@ -1160,33 +1141,15 @@ pub(crate) fn project_migrate(
         );
     }
 
-    let (source_base, config_name) = amiga_operations::split_host_path(&config_path)
-        .with_context(|| format!("{} does not name a readable file", config_path.display()))?;
+    let source = HostSource::at(config_path)?;
     // Both destination shapes resolve the same way; only what the operation
     // does with the directory differs.
     let destination_target = output.map_or_else(|| config_dir.clone(), Path::to_path_buf);
-    let absolute = std::path::absolute(&destination_target)
-        .with_context(|| format!("failed to resolve {}", destination_target.display()))?;
-    let destination_base = absolute
-        .parent()
-        .with_context(|| format!("{} has no directory to name", destination_target.display()))?;
-    let destination = absolute
-        .file_name()
-        .and_then(|name| name.to_str())
-        .and_then(|name| amiga_operations::DestinationName::parse(name).ok())
-        .with_context(|| {
-            format!(
-                "{} is not a usable destination",
-                destination_target.display()
-            )
-        })?;
+    let (destination_base, destination) = split_destination_dir(&destination_target)?;
 
-    let mut arguments = amiga_operations::ProjectMigrateArguments::new(
-        config_name.as_str(),
-        name,
-        destination.as_str(),
-    )
-    .with_policy(output_policy(force));
+    let mut arguments =
+        amiga_operations::ProjectMigrateArguments::new(source.name(), name, destination.as_str())
+            .with_policy(output_policy(force));
     if let (Some(id), Some(media)) = (image, image_media) {
         arguments = arguments.with_image(id, media);
     }
@@ -1194,23 +1157,16 @@ pub(crate) fn project_migrate(
         arguments = arguments.into_existing_directory();
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(destination_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let document = amiga_operations::OperationRequestDocument::ProjectMigrate(arguments);
-    let envelope = |mode| {
-        let mut envelope = amiga_operations::RequestEnvelope::read(document.clone());
-        envelope.execution.mode = mode;
-        envelope
-    };
 
-    let prepared = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::Prepare),
+    let prepared = execute_as(
+        amiga_operations::ExecutionMode::Prepare,
+        document.clone(),
         &context,
-    );
-    fail_on_errors(&prepared)
-        .with_context(|| format!("failed to import {}", config_path.display()))?;
+    )
+    .with_context(|| format!("failed to import {}", source.path.display()))?;
     let import = prepared
         .project_migrate()
         .context("the import operation produced no plan")?;
@@ -1225,7 +1181,7 @@ pub(crate) fn project_migrate(
         out,
         "\n{} document(s) from {}, {} ambiguity(ies)",
         import.plan.files.len(),
-        config_path.display(),
+        source.path.display(),
         import.ambiguities.len()
     );
 
@@ -1235,14 +1191,7 @@ pub(crate) fn project_migrate(
     }
 
     let count = import.plan.files.len();
-    let digest = import.plan.plan_sha256.clone();
-    let committed = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::CommitReviewed {
-            approved_plan_sha256: digest,
-        }),
-        &context,
-    );
-    fail_on_errors(&committed)
+    execute_as(approve(&import.plan.plan_sha256), document, &context)
         .with_context(|| format!("failed to write into {}", destination_target.display()))?;
     match output {
         Some(directory) => row!(out, "Wrote {count} document(s) to {}", directory.display()),
@@ -1299,24 +1248,19 @@ pub(crate) fn project_init(
     let context =
         amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
 
-    let mut prepare = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::ProjectInit(arguments.clone()),
-    );
-    prepare.execution.mode = amiga_operations::ExecutionMode::Prepare;
-    let prepared = amiga_operations::Router::execute(&prepare, &context);
-    fail_on_errors(&prepared).with_context(|| format!("failed to plan {}", output.display()))?;
+    let document = amiga_operations::OperationRequestDocument::ProjectInit(arguments);
+    let prepared = execute_as(
+        amiga_operations::ExecutionMode::Prepare,
+        document.clone(),
+        &context,
+    )
+    .with_context(|| format!("failed to plan {}", output.display()))?;
     let plan = prepared
         .project_init()
         .context("the init operation produced no plan")?;
 
-    let mut commit = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::ProjectInit(arguments),
-    );
-    commit.execution.mode = amiga_operations::ExecutionMode::CommitReviewed {
-        approved_plan_sha256: plan.plan.plan_sha256.clone(),
-    };
-    let committed = amiga_operations::Router::execute(&commit, &context);
-    fail_on_errors(&committed).with_context(|| format!("failed to create {}", output.display()))?;
+    let committed = execute_as(approve(&plan.plan.plan_sha256), document, &context)
+        .with_context(|| format!("failed to create {}", output.display()))?;
     let created = committed
         .project_init()
         .context("the init operation produced no plan")?;
@@ -1346,26 +1290,14 @@ pub(crate) fn project_init(
 /// Take a project's registered carriers apart, from `project.extract`.
 pub(crate) fn project_extract(path: Option<&Path>, sources: Vec<String>) -> Result<()> {
     let mut out = Document::new();
-    let root = resolve_project(path)?;
-    let (base, name) = split_project_path(&root)?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let envelope = |mode| {
-        let mut envelope = amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::ProjectExtract(
-                amiga_operations::ProjectExtractArguments::for_sources(sources.clone()),
-            ),
-        );
-        envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name.clone() });
-        envelope.execution.mode = mode;
-        envelope
-    };
-
-    let prepared = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::Prepare),
-        &context,
+    let project = HostProject::locate(path)?;
+    let document = amiga_operations::OperationRequestDocument::ProjectExtract(
+        amiga_operations::ProjectExtractArguments::for_sources(sources),
     );
-    fail_on_errors(&prepared).with_context(|| format!("failed to plan {}", root.display()))?;
+
+    let prepared = project
+        .execute(amiga_operations::ExecutionMode::Prepare, document.clone())
+        .with_context(|| format!("failed to plan {}", project.root.display()))?;
     let plan = prepared
         .project_extract()
         .context("the extract operation produced no plan")?;
@@ -1389,13 +1321,9 @@ pub(crate) fn project_extract(path: Option<&Path>, sources: Vec<String>) -> Resu
         return out.print();
     }
 
-    let committed = amiga_operations::Router::execute(
-        &envelope(amiga_operations::ExecutionMode::CommitReviewed {
-            approved_plan_sha256: plan.plan.plan_sha256.clone(),
-        }),
-        &context,
-    );
-    fail_on_errors(&committed).with_context(|| format!("failed to extract {}", root.display()))?;
+    let committed = project
+        .execute(approve(&plan.plan.plan_sha256), document)
+        .with_context(|| format!("failed to extract {}", project.root.display()))?;
     let applied = committed
         .project_extract()
         .context("the extract operation produced no plan")?;

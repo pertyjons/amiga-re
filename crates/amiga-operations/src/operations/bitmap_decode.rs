@@ -4,82 +4,71 @@
 //! presentation belong to the caller; the command line can convert these indices into a
 //! PNG using a chosen palette.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedBitmapDecode;
 use crate::protocol::Status;
-use crate::request::{BitmapShape, BobMask, OperationName, PlaneOrder};
-use crate::response::{BitmapDecodeResult, OperationOutcome, OperationResult, SourcePin};
-use crate::source::SourceError;
+use crate::request::{BitmapShape, BobMask, PlaneOrder};
+use crate::response::{BitmapDecodeResult, OperationResult, SourcePin};
 
 pub(crate) fn run(
     request: &NormalizedBitmapDecode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let failed = |diagnostics: Vec<Diagnostic>| OperationOutcome {
-        operation: OperationName::GraphicsBitmapDecode,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result: None,
+) -> Answer {
+    let Some(image) = decode(request, context, events)? else {
+        return Ok((Status::Cancelled, None));
     };
+    Ok((
+        Status::Success,
+        Some(OperationResult::GraphicsBitmapDecode(image)),
+    ))
+}
 
+/// The decode itself, which `graphics.bitmap.export` runs too: one set of
+/// bounds, one set of diagnostics, one answer about the same bytes.
+///
+/// `None` when the caller cancelled it. Cancellation is an outcome, not a
+/// failure: no result, and a status a caller can tell apart from "the geometry
+/// was wrong".
+pub(crate) fn decode(
+    request: &NormalizedBitmapDecode,
+    context: &ExecutionContext<'_>,
+    events: &mut BoundedSink<'_>,
+) -> Result<Option<BitmapDecodeResult>, Diagnostic> {
     // The output bound is checked from the declared geometry, before the source
     // is opened and long before anything is allocated: the cost of a planar
     // decode is its output, and a few kilobytes of input can ask for gigabytes.
-    let pixels = match output_pixels(request) {
-        Ok(pixels) => pixels,
-        Err(message) => {
-            diagnostics.push(
-                Diagnostic::error(DiagnosticCode::RequestArgumentOutOfRange, message)
-                    .at("$.request.arguments"),
-            );
-            return failed(diagnostics);
-        }
-    };
+    let pixels = output_pixels(request).map_err(|message| {
+        Diagnostic::error(DiagnosticCode::RequestArgumentOutOfRange, message)
+            .at("$.request.arguments")
+    })?;
     if pixels > request.maximum_output_pixels {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::GraphicsOutputTooLarge,
-                format!(
-                    "the requested geometry decodes to {pixels} pixels, above the \
-                     {}-pixel limit",
-                    request.maximum_output_pixels
-                ),
-            )
-            .at("$.request.arguments"),
-        );
-        return failed(diagnostics);
+        return Err(Diagnostic::error(
+            DiagnosticCode::GraphicsOutputTooLarge,
+            format!(
+                "the requested geometry decodes to {pixels} pixels, above the \
+                 {}-pixel limit",
+                request.maximum_output_pixels
+            ),
+        )
+        .at("$.request.arguments"));
     }
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                source_error_code(&error),
-                error.to_string(),
-            ));
-            return failed(diagnostics);
-        }
-    };
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let Some(data) = source.bytes().get(request.offset..) else {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::GraphicsOffsetOutsideSource,
-                format!(
-                    "offset {:#x} is past the end of a {}-byte source",
-                    request.offset,
-                    source.size()
-                ),
-            )
-            .at("$.request.arguments.offset"),
-        );
-        return failed(diagnostics);
+        return Err(Diagnostic::error(
+            DiagnosticCode::GraphicsOffsetOutsideSource,
+            format!(
+                "offset {:#x} is past the end of a {}-byte source",
+                request.offset,
+                source.size()
+            ),
+        )
+        .at("$.request.arguments.offset"));
     };
     events.emit(OperationEvent::Progress {
         phase: "resolve_source",
@@ -140,23 +129,13 @@ pub(crate) fn run(
 
     let (image, opaque) = match decoded {
         Ok(decoded) => decoded,
-        // Cancellation is an outcome, not a failure: no result, and a status a
-        // caller can tell apart from "the geometry was wrong".
-        Err(amiga_hw::PlanarError::Cancelled) => {
-            return OperationOutcome {
-                operation: OperationName::GraphicsBitmapDecode,
-                status: Status::Cancelled,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
-        }
+        Err(amiga_hw::PlanarError::Cancelled) => return Ok(None),
         Err(error) => {
-            diagnostics.push(
-                Diagnostic::error(DiagnosticCode::GraphicsPlanarUndecodable, error.to_string())
-                    .at("$.request.arguments"),
-            );
-            return failed(diagnostics);
+            return Err(Diagnostic::error(
+                DiagnosticCode::GraphicsPlanarUndecodable,
+                error.to_string(),
+            )
+            .at("$.request.arguments"));
         }
     };
 
@@ -166,23 +145,14 @@ pub(crate) fn run(
         total: Some(image.pixels.len() as u64),
     });
 
-    OperationOutcome {
-        operation: OperationName::GraphicsBitmapDecode,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::GraphicsBitmapDecode(BitmapDecodeResult {
-            source: SourcePin {
-                size: source.size(),
-                sha256: source.sha256().to_owned(),
-            },
-            width: image.width,
-            height: image.height,
-            planes: image.planes,
-            indices: image.pixels,
-            opaque,
-        })),
-    }
+    Ok(Some(BitmapDecodeResult {
+        source: SourcePin::of(&source),
+        width: image.width,
+        height: image.height,
+        planes: image.planes,
+        indices: image.pixels,
+        opaque,
+    }))
 }
 
 /// How many pixels the declared geometry decodes to.
@@ -215,13 +185,5 @@ fn output_pixels(request: &NormalizedBitmapDecode) -> Result<usize, String> {
             let height = extent(rows, request.height)?;
             width.checked_mul(height).ok_or_else(overflow)
         }
-    }
-}
-
-const fn source_error_code(error: &SourceError) -> DiagnosticCode {
-    match error {
-        SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-        SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-        SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
     }
 }

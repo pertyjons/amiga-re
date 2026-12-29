@@ -35,6 +35,8 @@
 
 use std::collections::BTreeMap;
 
+use super::export::{Reviewed, ReviewedExport, encode_document, file_digests, stage, withheld};
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
@@ -42,16 +44,15 @@ use crate::normalize::{
     NormalizedBootInfo, NormalizedBootTrace, NormalizedBootTraceExport, NormalizedMode,
     NormalizedSandboxCall, NormalizedSandboxCallExport, NormalizedSandboxRun,
 };
-use crate::output::{DestinationError, PlannedOutput, WritePlan};
+use crate::output::{DestinationKind, PlannedOutput, WritePlan};
 use crate::protocol::Status;
 use crate::request::{OperationName, WatchAccess};
 use crate::response::{
     BootExecCall, BootInfoResult, BootTraceExportResult, BootTraceResult, ChipWrite,
-    OperationOutcome, OperationResult, SandboxAccess, SandboxCallExportResult, SandboxCallResult,
+    OperationResult, SandboxAccess, SandboxCallExportResult, SandboxCallResult,
     SandboxRegionResult as SandboxRegion, SandboxRegisterDelta, SandboxRegisters, SandboxRunResult,
     SandboxStep, SandboxStop, SandboxWrite, ServedRead, SourcePin,
 };
-use crate::source::SourceError;
 
 /// The return address pushed under the routine: reaching it means it returned.
 ///
@@ -447,9 +448,7 @@ fn prepare(layout: &Layout<'_>, context: &ExecutionContext<'_>) -> Result<Prepar
         stack,
         mapped_regions,
     } = *layout;
-    let source = context
-        .resolve_source(source_name, maximum_input_bytes)
-        .map_err(|error| Diagnostic::error(source_error_code(&error), error.to_string()))?;
+    let source = context.resolve_source(source_name, maximum_input_bytes)?;
 
     let executable = amiga_hunk::Executable::parse(source.bytes()).map_err(|error| {
         Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
@@ -609,10 +608,7 @@ fn prepare(layout: &Layout<'_>, context: &ExecutionContext<'_>) -> Result<Prepar
 
     Ok(Prepared {
         memory,
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         image: source.clone(),
         hunk,
         load_origin,
@@ -626,18 +622,9 @@ fn prepare(layout: &Layout<'_>, context: &ExecutionContext<'_>) -> Result<Prepar
 pub(crate) fn run(
     request: &NormalizedSandboxRun,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxRun,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
+) -> Answer {
     let Prepared {
         mut memory,
         source,
@@ -648,7 +635,7 @@ pub(crate) fn run(
         entry,
         stack_base,
         stack_top,
-    } = match prepare(
+    } = prepare(
         &Layout {
             source: &request.source,
             maximum_input_bytes: request.maximum_input_bytes,
@@ -660,13 +647,7 @@ pub(crate) fn run(
             mapped_regions: &[],
         },
         context,
-    ) {
-        Ok(prepared) => prepared,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    )?;
 
     let mut options = amiga_disasm::RunOptions::new(stack_top, RETURN_MARKER);
     options.max_steps = request.maximum_steps;
@@ -762,11 +743,10 @@ pub(crate) fn run(
         writes_total,
         writes_truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::EnvSandboxRun(result)),
-    )
+    ))
 }
 
 /// What one boot run produced: the reported trace, and the served track bytes
@@ -788,30 +768,13 @@ fn trace(
     context: &ExecutionContext<'_>,
     events: &mut BoundedSink<'_>,
 ) -> Result<Booted, Diagnostic> {
-    let source = context
-        .resolve_source(&request.source, request.maximum_input_bytes)
-        .map_err(|error| Diagnostic::error(source_error_code(&error), error.to_string()))?;
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let boot = amiga_adf::Bootblock::parse(source.bytes()).map_err(|error| {
         Diagnostic::error(DiagnosticCode::ContainerAdfUnreadable, error.to_string())
     })?;
-    let magic = boot.magic();
-    let pin = SourcePin {
-        size: source.size(),
-        sha256: source.sha256().to_owned(),
-    };
-    let summary = BootInfoResult {
-        source: pin.clone(),
-        tag: amiga_core::latin1(&magic[0..3]),
-        flags: boot.flags(),
-        is_dos: boot.is_dos(),
-        filesystem: boot.filesystem().to_string(),
-        stored_checksum: boot.stored_checksum(),
-        checksum_valid: boot.has_valid_checksum(),
-        root_block: boot.root_block(),
-        has_boot_code: boot.has_boot_code(),
-        boot_code_bytes: boot.boot_code().len() as u64,
-    };
+    let pin = SourcePin::of(&source);
+    let summary = boot_summary(pin.clone(), &boot);
 
     let mut environment = amiga_env::Environment::boot(source.bytes()).map_err(|error| {
         Diagnostic::error(DiagnosticCode::SandboxMemoryUnmappable, error.to_string())
@@ -847,17 +810,7 @@ fn trace(
     // and at the default step budget a boot trace exceeds that cap — so a
     // row-derived answer drops hits while `watch_events_truncated`, which
     // measures the bus's own retention, keeps reporting nothing was lost.
-    let watch_hits = environment
-        .watch_events()
-        .iter()
-        .map(|event| SandboxAccess {
-            address: event.address,
-            access: access(event.access),
-            size: event.size,
-            before: event.before,
-            after: event.after,
-        })
-        .collect();
+    let watch_hits = environment.watch_events().iter().map(access_row).collect();
 
     let mut dumps = Vec::new();
     let mut served_reads = Vec::new();
@@ -963,103 +916,42 @@ fn chip_write(address: u32, offset: u16, value: u16) -> ChipWrite {
 pub(crate) fn boot_trace(
     request: &NormalizedBootTrace,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvBootTrace,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match trace(request, context, events) {
-        Ok((result, _)) => {
-            warn_if_chip_writes_truncated(&result, &mut diagnostics);
-            outcome(
-                Status::Success,
-                diagnostics,
-                Some(OperationResult::EnvBootTrace(result)),
-            )
-        }
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let (result, _) = trace(request, context, events)?;
+    warn_if_chip_writes_truncated(&result, diagnostics);
+    Ok((Status::Success, Some(OperationResult::EnvBootTrace(result))))
 }
 
 pub(crate) fn boot_trace_export(
     request: &NormalizedBootTraceExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvBootTraceExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let (result, dumps) = trace(&request.trace, context, events)?;
+    warn_if_chip_writes_truncated(&result, diagnostics);
 
-    let (result, dumps) = match trace(&request.trace, context, events) {
-        Ok(pair) => pair,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    warn_if_chip_writes_truncated(&result, &mut diagnostics);
-
-    let manifest = match serde_json::to_vec_pretty(&result) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let manifest = encode_document(&result)?;
     let mut files: Vec<PlannedOutput> = dumps
         .iter()
-        .map(|(name, bytes)| PlannedOutput {
-            path: name.clone(),
-            size: bytes.len() as u64,
-            sha256: amiga_core::sha256(bytes),
-        })
+        .map(|(name, bytes)| PlannedOutput::new(name.clone(), bytes))
         .collect();
-    files.push(PlannedOutput {
-        path: MANIFEST_NAME.to_owned(),
-        size: manifest.len() as u64,
-        sha256: amiga_core::sha256(&manifest),
-    });
+    files.push(PlannedOutput::new(MANIFEST_NAME.to_owned(), &manifest));
     // A directory destination, unlike every other export: a boot run serves
     // however many reads it serves, and there is no single file to name.
     let plan = WritePlan::new(
         &request.destination,
-        crate::output::DestinationKind::Directory,
+        DestinationKind::Directory,
         request.policy,
         files,
         Vec::new(),
     );
-    let planned = |plan: WritePlan, committed| {
+    let planned = |plan, committed| {
         Some(OperationResult::EnvBootTraceExport(BootTraceExportResult {
             trace: result.clone(),
             plan,
@@ -1067,65 +959,23 @@ pub(crate) fn boot_trace_export(
         }))
     };
 
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, planned(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this boot run, \
-                 which now has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, planned(plan, false));
+    if let Some(status) = withheld(&plan, mode, "boot run", diagnostics)? {
+        return Ok((status, planned(plan, false)));
     }
 
-    let write_plan = match amiga_core::ExtractionPlan::new(
-        dumps
-            .into_iter()
-            .map(|(name, bytes)| amiga_core::PlannedFile {
-                path: std::path::PathBuf::from(name),
-                bytes,
-            })
-            .collect(),
-        Vec::new(),
-    ) {
-        Ok(write_plan) => write_plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    match write_plan.commit(
+    match stage(dumps)?.commit(
         &destination,
         request.policy.permits_replacement(),
         MANIFEST_NAME,
         &manifest,
     ) {
-        Ok(_) => outcome(Status::Success, diagnostics, planned(plan, true)),
+        Ok(_) => Ok((Status::Success, planned(plan, true))),
         Err(error) => {
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::OutputDestinationRefused,
                 error.to_string(),
             ));
-            outcome(Status::Error, diagnostics, planned(plan, false))
+            Ok((Status::Error, planned(plan, false)))
         }
     }
 }
@@ -1326,7 +1176,7 @@ pub(crate) fn call(
             .into_iter()
             .map(|region| SandboxRegion {
                 address: region.address,
-                hex: hex_encode(&region.bytes),
+                hex: hex(&region.bytes),
             })
             .collect();
 
@@ -1402,7 +1252,7 @@ pub(crate) fn call(
                 .iter()
                 .map(|(seed, bytes)| crate::response::SandboxSeedResult {
                     address: seed.address,
-                    hex: hex_encode(bytes),
+                    hex: hex(bytes),
                     // Where the bytes came from, when the recipe named a range
                     // rather than spelling them out. A record carrying only the
                     // hex would say what was seeded and not that it was the
@@ -1495,28 +1345,14 @@ pub(crate) fn call_with_chip_state(
 pub(crate) fn call_run(
     request: &NormalizedSandboxCall,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxCall,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match call(request, context, &mut diagnostics, events) {
-        Ok(called) => outcome(
-            Status::Success,
-            diagnostics,
-            Some(OperationResult::EnvSandboxCall(called.record)),
-        ),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let called = call(request, context, diagnostics, events)?;
+    Ok((
+        Status::Success,
+        Some(OperationResult::EnvSandboxCall(called.record)),
+    ))
 }
 
 /// Runs of changed memory reported per matrix case. The true total is beside
@@ -1732,24 +1568,18 @@ fn run_matrix(
 pub(crate) fn matrix(
     request: &crate::normalize::NormalizedSandboxMatrix,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let (result, _) = run_matrix(request, context, &mut diagnostics, events);
-    OperationOutcome {
-        operation: OperationName::EnvSandboxMatrix,
-        // A sweep in which nothing ran is an error, and still answers: the
-        // per-case refusals are the only thing such a sweep is for.
-        status: if result.cases_ran == 0 {
-            Status::Error
-        } else {
-            Status::Success
-        },
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::EnvSandboxMatrix(result)),
-    }
+) -> Answer {
+    let (result, _) = run_matrix(request, context, diagnostics, events);
+    // A sweep in which nothing ran is an error, and still answers: the
+    // per-case refusals are the only thing such a sweep is for.
+    let status = if result.cases_ran == 0 {
+        Status::Error
+    } else {
+        Status::Success
+    };
+    Ok((status, Some(OperationResult::EnvSandboxMatrix(result))))
 }
 
 /// The bytes each step checkpointed, by step name and then by checkpoint name.
@@ -2155,7 +1985,7 @@ fn run_timeline(
                 .iter()
                 .map(|(seed, bytes)| crate::response::SandboxSeedResult {
                     address: seed.address,
-                    hex: hex_encode(bytes),
+                    hex: hex(bytes),
                     from: seed_origin(&seed.bytes, bytes.len() as u32),
                 })
                 .collect(),
@@ -2371,41 +2201,22 @@ fn scheduled_interrupts(
 pub(crate) fn timeline(
     request: &crate::normalize::NormalizedSandboxTimeline,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxTimeline,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
+) -> Answer {
+    // The read-only operation drops the checkpointed bytes: sixty ticks each
+    // checkpointing a framebuffer is a response nobody can read, which is
+    // what `env.sandbox.timeline.export` exists for.
+    let (result, _) = run_timeline(request, context, diagnostics, events)?;
+    // A timeline in which nothing ran still answers, for the reason a
+    // matrix does: the per-step diagnostics are the only thing such a
+    // run is for.
+    let status = if result.steps_ran == 0 {
+        Status::Error
+    } else {
+        Status::Success
     };
-    match run_timeline(request, context, &mut diagnostics, events) {
-        // The read-only operation drops the checkpointed bytes: sixty ticks each
-        // checkpointing a framebuffer is a response nobody can read, which is
-        // what `env.sandbox.timeline.export` exists for.
-        Ok((result, _)) => {
-            // A timeline in which nothing ran still answers, for the reason a
-            // matrix does: the per-step diagnostics are the only thing such a
-            // run is for.
-            let status = if result.steps_ran == 0 {
-                Status::Error
-            } else {
-                Status::Success
-            };
-            outcome(
-                status,
-                diagnostics,
-                Some(OperationResult::EnvSandboxTimeline(result)),
-            )
-        }
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+    Ok((status, Some(OperationResult::EnvSandboxTimeline(result))))
 }
 
 /// Write each step's checkpointed ranges under the step's own name.
@@ -2429,184 +2240,81 @@ pub(crate) fn timeline_export(
     request: &crate::normalize::NormalizedSandboxTimelineExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
+    digest: &str,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxTimelineExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let (result, exports) = match run_timeline(&request.timeline, context, &mut diagnostics, events)
-    {
-        Ok(pair) => pair,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let (result, exports) = run_timeline(&request.timeline, context, diagnostics, events)?;
     // Nothing ran, so there is nothing to write and no plan to review. The
     // per-step refusals are already on the diagnostics.
     if result.steps_ran == 0 {
-        return outcome(Status::Error, diagnostics, None);
+        return Ok((Status::Error, None));
     }
 
-    let aggregate = match serde_json::to_vec_pretty(&result) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let aggregate = encode_document(&result)?;
 
     // `<step>/<checkpoint>`, which is what the single-path-component rule on a
     // step name is for: two steps checkpointing a range under one name write two
     // files rather than one, and a name carrying a separator would be choosing a
     // directory layout the request never stated.
-    let mut files = vec![PlannedOutput {
-        path: request.file_name.clone(),
-        size: aggregate.len() as u64,
-        sha256: amiga_core::sha256(&aggregate),
-    }];
-    let mut staged = vec![amiga_core::PlannedFile {
-        path: std::path::PathBuf::from(&request.file_name),
-        bytes: aggregate,
-    }];
+    let mut files = vec![(request.file_name.clone(), aggregate)];
     let mut provenance = Vec::new();
-    for (step, checkpoints) in &exports {
+    for (step, checkpoints) in exports {
         for (name, bytes) in checkpoints {
             let path = format!("{step}/{name}");
-            files.push(PlannedOutput {
-                path: path.clone(),
-                size: bytes.len() as u64,
-                sha256: amiga_core::sha256(bytes),
-            });
             provenance.push(serde_json::json!({
                 "path": path,
                 "step": step,
                 "checkpoint": name,
             }));
-            staged.push(amiga_core::PlannedFile {
-                path: std::path::PathBuf::from(&path),
-                bytes: bytes.clone(),
-            });
+            files.push((path, bytes));
         }
     }
 
-    let plan = WritePlan::new(
-        &request.destination,
-        crate::output::DestinationKind::DirectoryContents,
-        request.policy,
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "timeline",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
+        kind: DestinationKind::DirectoryContents,
+        policy: request.policy,
         files,
-        Vec::new(),
-    );
-    let reply = |plan: WritePlan, committed| {
+    }
+    .write(diagnostics, |_| {
+        serde_json::json!({
+            "format_version": 1,
+            "operation": OperationName::EnvSandboxTimelineExport.as_str(),
+            "source": {"size": result.source.size, "sha256": result.source.sha256},
+            "hunk": result.hunk,
+            // The experiment, and then each file's place in it. A manifest that
+            // listed the paths without their step would not let a later run tell its
+            // own outputs from another's that reused the step names.
+            "base_recipe_sha256": result.base_recipe_sha256,
+            "normalized_request_sha256": digest,
+            "steps_total": result.steps_total,
+            "steps_ran": result.steps_ran,
+            "steps_refused": result.steps_refused,
+            "steps_not_run": result.steps_not_run,
+            "files": provenance,
+        })
+    })?;
+    Ok((
+        status,
         Some(OperationResult::EnvSandboxTimelineExport(
             crate::response::SandboxTimelineExportResult {
-                result: result.clone(),
+                result,
                 plan,
                 committed,
             },
-        ))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, reply(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this timeline, which now \
-                 has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, reply(plan, false));
-    }
-
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
-        "format_version": 1,
-        "operation": OperationName::EnvSandboxTimelineExport.as_str(),
-        "source": {"size": result.source.size, "sha256": result.source.sha256},
-        "hunk": result.hunk,
-        // The experiment, and then each file's place in it. A manifest that
-        // listed the paths without their step would not let a later run tell its
-        // own outputs from another's that reused the step names.
-        "base_recipe_sha256": result.base_recipe_sha256,
-        "normalized_request_sha256": digest,
-        "steps_total": result.steps_total,
-        "steps_ran": result.steps_ran,
-        "steps_refused": result.steps_refused,
-        "steps_not_run": result.steps_not_run,
-        "files": provenance,
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let write_plan = match amiga_core::ExtractionPlan::new(staged, Vec::new()) {
-        Ok(write_plan) => write_plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let manifest_name = format!("{}.manifest.json", request.file_name);
-    match write_plan.commit_into(
-        &destination,
-        request.policy.permits_replacement(),
-        &manifest_name,
-        &manifest,
-    ) {
-        Ok(_) => outcome(Status::Success, diagnostics, reply(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Error, diagnostics, reply(plan, false))
-        }
-    }
+        )),
+    ))
 }
 
 /// Write each case's exported ranges under the case's own name.
@@ -2622,65 +2330,30 @@ pub(crate) fn matrix_export(
     request: &crate::normalize::NormalizedSandboxMatrixExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
+    digest: &str,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxMatrixExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let (result, exports) = run_matrix(&request.matrix, context, &mut diagnostics, events);
+    let (result, exports) = run_matrix(&request.matrix, context, diagnostics, events);
     // Nothing ran, so there is nothing to write and no plan to review. The
     // per-case refusals are already on the diagnostics.
     if result.cases_ran == 0 {
-        return outcome(Status::Error, diagnostics, None);
+        return Ok((Status::Error, None));
     }
 
-    let aggregate = match serde_json::to_vec_pretty(&result) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let aggregate = encode_document(&result)?;
 
     // `<case>/<range>`, which is why a case name is validated as one path
     // component: two cases exporting a range under one name write two files
     // rather than one, and a name with a separator in it would be choosing a
     // directory layout the request never stated.
-    let mut files = vec![PlannedOutput {
-        path: request.file_name.clone(),
-        size: aggregate.len() as u64,
-        sha256: amiga_core::sha256(&aggregate),
-    }];
-    let mut staged = vec![amiga_core::PlannedFile {
-        path: std::path::PathBuf::from(&request.file_name),
-        bytes: aggregate,
-    }];
+    let mut files = vec![(request.file_name.clone(), aggregate)];
     // The identity behind each written path: which case produced it, and the
     // digest of that case's own recipe.
     let mut provenance = Vec::new();
-    for (case, ranges) in &exports {
+    for (case, ranges) in exports {
         let recipe = result
             .cases
             .iter()
@@ -2689,314 +2362,139 @@ pub(crate) fn matrix_export(
             .unwrap_or_default();
         for (name, bytes) in ranges {
             let path = format!("{case}/{name}");
-            files.push(PlannedOutput {
-                path: path.clone(),
-                size: bytes.len() as u64,
-                sha256: amiga_core::sha256(bytes),
-            });
             provenance.push(serde_json::json!({
                 "path": path,
                 "case": case,
                 "recipe_sha256": recipe,
             }));
-            staged.push(amiga_core::PlannedFile {
-                path: std::path::PathBuf::from(&path),
-                bytes: bytes.clone(),
-            });
+            files.push((path, bytes));
         }
     }
 
-    let plan = WritePlan::new(
-        &request.destination,
-        crate::output::DestinationKind::DirectoryContents,
-        request.policy,
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "sweep",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
+        kind: DestinationKind::DirectoryContents,
+        policy: request.policy,
         files,
-        Vec::new(),
-    );
-    let reply = |plan: WritePlan, committed| {
+    }
+    .write(diagnostics, |_| {
+        serde_json::json!({
+            "format_version": 1,
+            "operation": OperationName::EnvSandboxMatrixExport.as_str(),
+            "source": result.source.as_ref().map(|source| serde_json::json!({
+                "size": source.size, "sha256": source.sha256,
+            })),
+            "hunk": result.hunk,
+            // The experiment, and then each file's place in it. A manifest that
+            // listed the paths without their case would not let a later sweep tell
+            // its own outputs from another's that reused the case names.
+            "base_recipe_sha256": result.base_recipe_sha256,
+            "normalized_request_sha256": digest,
+            "cases_total": result.cases_total,
+            "cases_ran": result.cases_ran,
+            "cases_returned": result.cases_returned,
+            "cases_refused": result.cases_refused,
+            "cases_not_run": result.cases_not_run,
+            "files": provenance,
+        })
+    })?;
+    Ok((
+        status,
         Some(OperationResult::EnvSandboxMatrixExport(
             crate::response::SandboxMatrixExportResult {
-                result: result.clone(),
+                result,
                 plan,
                 committed,
             },
-        ))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, reply(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this sweep, which now \
-                 has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, reply(plan, false));
-    }
-
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
-        "format_version": 1,
-        "operation": OperationName::EnvSandboxMatrixExport.as_str(),
-        "source": result.source.as_ref().map(|source| serde_json::json!({
-            "size": source.size, "sha256": source.sha256,
-        })),
-        "hunk": result.hunk,
-        // The experiment, and then each file's place in it. A manifest that
-        // listed the paths without their case would not let a later sweep tell
-        // its own outputs from another's that reused the case names.
-        "base_recipe_sha256": result.base_recipe_sha256,
-        "normalized_request_sha256": digest,
-        "cases_total": result.cases_total,
-        "cases_ran": result.cases_ran,
-        "cases_returned": result.cases_returned,
-        "cases_refused": result.cases_refused,
-        "cases_not_run": result.cases_not_run,
-        "files": provenance,
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let write_plan = match amiga_core::ExtractionPlan::new(staged, Vec::new()) {
-        Ok(write_plan) => write_plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let manifest_name = format!("{}.manifest.json", request.file_name);
-    match write_plan.commit_into(
-        &destination,
-        request.policy.permits_replacement(),
-        &manifest_name,
-        &manifest,
-    ) {
-        Ok(_) => outcome(Status::Success, diagnostics, reply(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Error, diagnostics, reply(plan, false))
-        }
-    }
+        )),
+    ))
 }
 
 pub(crate) fn call_export(
     request: &NormalizedSandboxCallExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
+    digest: &str,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxCallExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let (record, exports) = match call(&request.call, context, &mut diagnostics, events) {
-        Ok(called) => (called.record, called.exports),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let Called {
+        record, exports, ..
+    } = call(&request.call, context, diagnostics, events)?;
 
     // Serialized once: the plan's digest and the bytes written come from one
     // value, so a reviewer cannot be shown one record and given another.
-    let bytes = match serde_json::to_vec_pretty(&record) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let bytes = encode_document(&record)?;
     // One file, or the record plus every range the recipe named. The kind
     // changes with it, because the guarantee does: `File` says the policy
     // governs that one file and its manifest and nothing else in the directory
     // is read or written, and that is no longer true once the export writes
     // several. `DirectoryContents` is the wider claim — these files, and still
     // nothing else in a directory this toolkit does not own.
-    let mut files = vec![PlannedOutput {
-        path: request.file_name.clone(),
-        size: bytes.len() as u64,
-        sha256: amiga_core::sha256(&bytes),
-    }];
-    files.extend(exports.iter().map(|(name, bytes)| PlannedOutput {
-        path: name.clone(),
-        size: bytes.len() as u64,
-        sha256: amiga_core::sha256(bytes),
-    }));
     let kind = if exports.is_empty() {
-        crate::output::DestinationKind::File
+        DestinationKind::File
     } else {
-        crate::output::DestinationKind::DirectoryContents
+        DestinationKind::DirectoryContents
     };
-    let plan = WritePlan::new(
-        &request.destination,
+    let files: Vec<_> = std::iter::once((request.file_name.clone(), bytes))
+        .chain(exports)
+        .collect();
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "record",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
         kind,
-        request.policy,
+        policy: request.policy,
         files,
-        Vec::new(),
-    );
-    let result = |plan: WritePlan, committed| {
+    }
+    .write(diagnostics, |plan| {
+        serde_json::json!({
+            "format_version": 1,
+            "operation": OperationName::EnvSandboxCallExport.as_str(),
+            "source": { "size": record.source.size, "sha256": record.source.sha256 },
+            "hunk": record.hunk,
+            "entry": record.entry,
+            "returned": record.returned,
+            "files": file_digests(plan),
+            // The recipe, not just its output: an exported range is only meaningful
+            // beside the run that produced it. That includes the chips — a manifest
+            // that carried the exported pixels and not what drew them would describe
+            // a picture nobody could reproduce — and the request digest, which is
+            // the one field that identifies the whole recipe in a line.
+            "exported_regions": record.exported_regions,
+            "mapped_regions": record.mapped_regions,
+            "custom_chips": record.custom_chips,
+            "normalized_request_sha256": digest,
+            "stop": record.stop,
+            "inputs": record.inputs,
+        })
+    })?;
+    Ok((
+        status,
         Some(OperationResult::EnvSandboxCallExport(
             SandboxCallExportResult {
-                record: record.clone(),
+                record,
                 plan,
                 committed,
             },
-        ))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this record, \
-                 which now has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(plan, false));
-    }
-
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
-        "format_version": 1,
-        "operation": OperationName::EnvSandboxCallExport.as_str(),
-        "source": { "size": record.source.size, "sha256": record.source.sha256 },
-        "hunk": record.hunk,
-        "entry": record.entry,
-        "returned": record.returned,
-        "files": plan
-            .files
-            .iter()
-            .map(|file| serde_json::json!({ "path": file.path, "sha256": file.sha256 }))
-            .collect::<Vec<_>>(),
-        // The recipe, not just its output: an exported range is only meaningful
-        // beside the run that produced it. That includes the chips — a manifest
-        // that carried the exported pixels and not what drew them would describe
-        // a picture nobody could reproduce — and the request digest, which is
-        // the one field that identifies the whole recipe in a line.
-        "exported_regions": record.exported_regions,
-        "mapped_regions": record.mapped_regions,
-        "custom_chips": record.custom_chips,
-        "normalized_request_sha256": digest,
-        "stop": record.stop,
-        "inputs": record.inputs,
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let staged = std::iter::once((request.file_name.clone(), bytes))
-        .chain(exports)
-        .map(|(name, bytes)| amiga_core::PlannedFile {
-            path: std::path::PathBuf::from(name),
-            bytes,
-        })
-        .collect();
-    let write_plan = match amiga_core::ExtractionPlan::new(staged, Vec::new()) {
-        Ok(write_plan) => write_plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    // The manifest travels under a name derived from the record's, in both
-    // shapes: a bare `manifest.json` would be this toolkit claiming a directory
-    // it was only asked to write files into.
-    let manifest_name = format!("{}.manifest.json", request.file_name);
-    let written = if matches!(kind, crate::output::DestinationKind::File) {
-        write_plan.commit_file(
-            &destination.join(&request.file_name),
-            request.policy.permits_replacement(),
-            &manifest,
-        )
-    } else {
-        write_plan.commit_into(
-            &destination,
-            request.policy.permits_replacement(),
-            &manifest_name,
-            &manifest,
-        )
-    };
-    match written {
-        Ok(_) => outcome(Status::Success, diagnostics, result(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Error, diagnostics, result(plan, false))
-        }
-    }
+        )),
+    ))
 }
 
 /// The range a seed named, as the record reports it.
@@ -3074,9 +2572,7 @@ fn resolve_seed(
     let bytes: &[u8] = match source {
         None => image.bytes(),
         Some(source) => {
-            named = context
-                .resolve_source(source, u64::MAX)
-                .map_err(|error| Diagnostic::error(source_error_code(&error), error.to_string()))?;
+            named = context.resolve_source(source, u64::MAX)?;
             named.bytes()
         }
     };
@@ -3146,9 +2642,7 @@ fn resolve_artifact(
     index: usize,
 ) -> Result<Vec<u8>, Diagnostic> {
     let at = format!("$.request.arguments.memory_seeds[{index}].artifact");
-    let resolved = context
-        .resolve_source(source, u64::MAX)
-        .map_err(|error| Diagnostic::error(source_error_code(&error), error.to_string()))?;
+    let resolved = context.resolve_source(source, u64::MAX)?;
     if resolved.sha256() != sha256 {
         return Err(Diagnostic::error(
             DiagnosticCode::SourceDigestMismatch,
@@ -3197,15 +2691,6 @@ fn resolve_artifact(
 }
 
 /// Lowercase hex, written here rather than pulled in as a dependency.
-fn hex_encode(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
-
 /// `env.boot.info` — what a floppy's boot block declares about itself.
 ///
 /// A read with nothing to configure. The checksum is reported as *stored*
@@ -3215,39 +2700,14 @@ fn hex_encode(bytes: &[u8]) -> String {
 pub(crate) fn boot_info(
     request: &NormalizedBootInfo,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvBootInfo,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                source_error_code(&error),
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let boot = match amiga_adf::Bootblock::parse(source.bytes()) {
-        Ok(boot) => boot,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ContainerAdfUnreadable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let boot = amiga_adf::Bootblock::parse(source.bytes()).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::ContainerAdfUnreadable, error.to_string())
+    })?;
     events.emit(OperationEvent::Progress {
         phase: "read_bootblock",
         completed: amiga_adf::Bootblock::SIZE as u64,
@@ -3264,12 +2724,20 @@ pub(crate) fn boot_info(
         ));
     }
 
+    Ok((
+        Status::Success,
+        Some(OperationResult::EnvBootInfo(boot_summary(
+            SourcePin::of(&source),
+            &boot,
+        ))),
+    ))
+}
+
+/// What a boot block declares, as both boot operations report it.
+fn boot_summary(source: SourcePin, boot: &amiga_adf::Bootblock) -> BootInfoResult {
     let magic = boot.magic();
-    let result = BootInfoResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+    BootInfoResult {
+        source,
         tag: amiga_core::latin1(&magic[0..3]),
         flags: boot.flags(),
         is_dos: boot.is_dos(),
@@ -3279,12 +2747,7 @@ pub(crate) fn boot_info(
         root_block: boot.root_block(),
         has_boot_code: boot.has_boot_code(),
         boot_code_bytes: boot.boot_code().len() as u64,
-    };
-    outcome(
-        Status::Success,
-        diagnostics,
-        Some(OperationResult::EnvBootInfo(result)),
-    )
+    }
 }
 
 /// The hunk to run: the one named, or the first CODE hunk.
@@ -3489,6 +2952,16 @@ fn stop(reason: &amiga_disasm::StopReason) -> SandboxStop {
     }
 }
 
+const fn access_row(event: &amiga_disasm::MemoryAccessEvent) -> SandboxAccess {
+    SandboxAccess {
+        address: event.address,
+        access: access(event.access),
+        size: event.size,
+        before: event.before,
+        after: event.after,
+    }
+}
+
 const fn registers(file: &amiga_disasm::RegisterFile) -> SandboxRegisters {
     SandboxRegisters {
         d: file.d,
@@ -3524,25 +2997,7 @@ fn step_row(step: &amiga_disasm::Step) -> SandboxStep {
                 after: delta.after,
             })
             .collect(),
-        watch_hits: step
-            .watch_events
-            .iter()
-            .map(|event| SandboxAccess {
-                address: event.address,
-                access: access(event.access),
-                size: event.size,
-                before: event.before,
-                after: event.after,
-            })
-            .collect(),
+        watch_hits: step.watch_events.iter().map(access_row).collect(),
         trap: step.trap,
-    }
-}
-
-const fn source_error_code(error: &SourceError) -> DiagnosticCode {
-    match error {
-        SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-        SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-        SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
     }
 }

@@ -23,6 +23,7 @@
 //! picture.
 
 use std::collections::BTreeMap;
+use std::ops::{Range, RangeInclusive};
 
 use crate::color::rgb4_to_rgb8;
 use crate::copper::{CopperInstruction, CopperOp};
@@ -122,22 +123,10 @@ impl DisplayRegisters {
     #[must_use]
     pub fn from_page(value: impl Fn(u16) -> Option<u16>) -> (Self, bool) {
         let read = |offset: u16| value(offset).unwrap_or(0);
-        let mut bitplanes = [0_u32; MAXIMUM_PLANES];
-        for (plane, pointer) in bitplanes.iter_mut().enumerate() {
-            let high = read(offsets::BPL1PTH + (plane as u16) * 4);
-            let low = read(offsets::BPL1PTH + (plane as u16) * 4 + 2);
-            *pointer = (u32::from(high) << 16) | u32::from(low);
-        }
-        let mut sprites = [0_u32; MAXIMUM_SPRITES];
-        for (sprite, pointer) in sprites.iter_mut().enumerate() {
-            let high = read(offsets::SPR0PTH + (sprite as u16) * 4);
-            let low = read(offsets::SPR0PTH + (sprite as u16) * 4 + 2);
-            *pointer = (u32::from(high) << 16) | u32::from(low);
-        }
-        let mut palette = [0_u16; 32];
-        for (index, colour) in palette.iter_mut().enumerate() {
-            *colour = read(offsets::COLOR00 + (index as u16) * 2) & 0x0fff;
-        }
+        let pointer = |first: u16, index: usize| {
+            let high = first + (index as u16) * 4;
+            (u32::from(read(high)) << 16) | u32::from(read(high + 2))
+        };
         let configured = value(offsets::BPLCON0).is_some() && value(offsets::BPL1PTH).is_some();
         (
             Self {
@@ -150,9 +139,11 @@ impl DisplayRegisters {
                 ddfstop: read(offsets::DDFSTOP),
                 bpl1mod: read(offsets::BPL1MOD) as i16,
                 bpl2mod: read(offsets::BPL2MOD) as i16,
-                bitplanes,
-                sprites,
-                palette,
+                bitplanes: std::array::from_fn(|plane| pointer(offsets::BPL1PTH, plane)),
+                sprites: std::array::from_fn(|sprite| pointer(offsets::SPR0PTH, sprite)),
+                palette: std::array::from_fn(|index| {
+                    read(offsets::COLOR00 + (index as u16) * 2) & 0x0fff
+                }),
                 dmacon: read(0x096),
             },
             configured,
@@ -292,6 +283,22 @@ pub struct RasterInterval {
     pub palette: [u16; 32],
 }
 
+impl RasterInterval {
+    /// The one-line band `registers` opens at `line`, until a later line extends
+    /// it.
+    fn opening_at(line: usize, raster: usize, registers: &DisplayRegisters) -> Self {
+        Self {
+            first_line: line,
+            last_line: line,
+            first_raster_line: raster,
+            bitplanes: registers.bitplanes,
+            sprites: registers.sprites,
+            bplcon2: registers.bplcon2,
+            palette: registers.palette,
+        }
+    }
+}
+
 /// One reconstructed frame.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Frame {
@@ -424,7 +431,6 @@ pub fn reconstruct(
     // them in while a single cursor can walk the whole list once.
     schedule.sort_by_key(|change| change.line);
 
-    let row_bytes = width / 8;
     let mut indices = vec![0_u8; width * height];
     let mut pixel_sources = vec![PixelSource::PLAYFIELD; width * height];
     let mut rgba = vec![0_u8; width * height * 4];
@@ -432,20 +438,9 @@ pub fn reconstruct(
     let mut sprite_cache: BTreeMap<(usize, u32), Vec<SpriteSpan>> = BTreeMap::new();
 
     // The state the frame starts in, then each band as the schedule changes it.
-    let mut pointers = registers.bitplanes;
-    let mut sprite_pointers = registers.sprites;
-    let mut palette = registers.palette;
-    let mut modulos = (registers.bpl1mod, registers.bpl2mod);
-    let mut bplcon2 = registers.bplcon2;
-    let mut current = RasterInterval {
-        first_line: 0,
-        last_line: 0,
-        first_raster_line,
-        bitplanes: pointers,
-        sprites: sprite_pointers,
-        bplcon2,
-        palette,
-    };
+    // Fetching a row also moves its bitplane pointers on.
+    let mut live = *registers;
+    let mut current = RasterInterval::opening_at(0, first_raster_line, &live);
 
     // How much of the schedule has been applied. A cursor rather than a filter
     // on the raster line, because the display window starts far below the top of
@@ -465,93 +460,30 @@ pub fn reconstruct(
             if change.line > raster {
                 break;
             }
-            change.apply(
-                &mut pointers,
-                &mut sprite_pointers,
-                &mut palette,
-                &mut modulos,
-                &mut scroll,
-                &mut bplcon2,
-            )?;
+            change.apply(&mut live, &mut scroll)?;
             applied += 1;
             changed = true;
         }
-        if changed && line > 0 {
-            current.last_line = line - 1;
-            intervals.push(current.clone());
-            current = RasterInterval {
-                first_line: line,
-                last_line: line,
-                first_raster_line: raster,
-                bitplanes: pointers,
-                sprites: sprite_pointers,
-                bplcon2,
-                palette,
-            };
-        } else if changed {
-            current.bitplanes = pointers;
-            current.sprites = sprite_pointers;
-            current.bplcon2 = bplcon2;
-            current.palette = palette;
+        if changed {
+            if line > 0 {
+                current.last_line = line - 1;
+                intervals.push(current);
+            }
+            current = RasterInterval::opening_at(line, raster, &live);
         }
 
-        // `BPLCON1` delays the playfield by up to fifteen pixels, so the pixel
-        // at display column x is the bit the DMA fetched for column x - scroll,
-        // and the leftmost `scroll` columns come from the word *before* the row.
-        // Fetching that word is why this is not a post-pass over the row: the
-        // pixels the shift brings in have to come from somewhere real, and a
-        // shift that left them zero would draw a black bar down the left edge
-        // of every scrolling playfield.
-        let lead_bytes = if scroll == 0 { 0 } else { 2 };
-        let fetch_bytes = row_bytes + lead_bytes;
-        for (plane, pointer) in pointers.iter_mut().enumerate().take(usize::from(planes)) {
-            let address = *pointer;
-            let fetch_from = address.wrapping_sub(lead_bytes as u32);
-            let bytes = memory(fetch_from, fetch_bytes).ok_or(DisplayError::Unmapped {
-                plane,
-                first: current.first_line,
-                last: line,
-                address: fetch_from,
-                length: fetch_bytes,
-            })?;
-            // Capped at what was asked for rather than trusted: `memory` is the
-            // caller's, and a closure answering with more would index past the
-            // end of the row and panic.
-            let lead_bits = lead_bytes * 8;
-            for (byte_index, byte) in bytes.iter().take(fetch_bytes).enumerate() {
-                for bit in 0..8_usize {
-                    // Where this fetched bit is emitted: the shifter's own
-                    // arithmetic, with the extra word occupying the columns
-                    // below zero that the delay pulls into view.
-                    let Some(x) =
-                        (byte_index * 8 + bit + usize::from(scroll)).checked_sub(lead_bits)
-                    else {
-                        continue;
-                    };
-                    if x >= width {
-                        continue;
-                    }
-                    if (byte >> (7 - bit)) & 1 == 1 {
-                        indices[line * width + x] |= 1 << plane;
-                    }
-                }
-            }
-            // Odd-numbered bitplanes (1, 3, 5) take BPL1MOD; even ones take
-            // BPL2MOD. Counted from one as the hardware names them, which is
-            // why plane 0 here is bitplane 1.
-            let modulo = if plane.is_multiple_of(2) {
-                modulos.0
-            } else {
-                modulos.1
-            };
-            *pointer = address
-                .wrapping_add(row_bytes as u32)
-                .wrapping_add(modulo as u32);
-        }
+        let row = line * width..(line + 1) * width;
+        fetch_bitplanes(
+            &mut live,
+            scroll,
+            current.first_line..=line,
+            &mut indices[row.clone()],
+            memory,
+        )?;
 
         let mut sprite_lines = [None; MAXIMUM_SPRITES];
         if sprites_enabled {
-            for (sprite, pointer) in sprite_pointers.iter().copied().enumerate() {
+            for (sprite, pointer) in live.sprites.iter().copied().enumerate() {
                 if pointer == 0 {
                     continue;
                 }
@@ -566,29 +498,13 @@ pub fn reconstruct(
             }
         }
 
-        let first_fetched_pixel = i32::from(registers.ddfstrt) * 2 + 17;
-        for x in 0..width {
-            let index = indices[line * width + x];
-            let raster_x = first_fetched_pixel + i32::try_from(x).unwrap_or(i32::MAX);
-            let sprite =
-                visible_sprite_pixel(&sprite_lines, raster_x, index != 0, (bplcon2 & 0x7) as u8);
-            let colour_index = sprite.map_or(index, |(_, colour)| colour);
-            if let Some((channel, _)) = sprite
-                && let Some(source) = PixelSource::sprite(channel)
-            {
-                pixel_sources[line * width + x] = source;
-            }
-            let colour = palette
-                .get(usize::from(colour_index))
-                .copied()
-                .unwrap_or_default();
-            let [red, green, blue] = rgb4_to_rgb8(colour);
-            let at = (line * width + x) * 4;
-            rgba[at] = red;
-            rgba[at + 1] = green;
-            rgba[at + 2] = blue;
-            rgba[at + 3] = 0xff;
-        }
+        draw_row(
+            &live,
+            &sprite_lines,
+            &indices[row.clone()],
+            &mut pixel_sources[row.clone()],
+            &mut rgba[row.start * 4..row.end * 4],
+        );
     }
     current.last_line = height.saturating_sub(1);
     intervals.push(current);
@@ -608,6 +524,107 @@ pub fn reconstruct(
         intervals,
         warnings,
     })
+}
+
+/// Fetch one row of every bitplane into `row` as palette indices, and move the
+/// bitplane pointers on to the next row.
+///
+/// `band` is the lines fetched through these pointers so far, ending at this
+/// one, which is what a refusal names.
+fn fetch_bitplanes(
+    live: &mut DisplayRegisters,
+    scroll: u8,
+    band: RangeInclusive<usize>,
+    row: &mut [u8],
+    memory: &impl Fn(u32, usize) -> Option<Vec<u8>>,
+) -> Result<(), DisplayError> {
+    let width = row.len();
+    let row_bytes = width / 8;
+    // `BPLCON1` delays the playfield by up to fifteen pixels, so the pixel
+    // at display column x is the bit the DMA fetched for column x - scroll,
+    // and the leftmost `scroll` columns come from the word *before* the row.
+    // Fetching that word is why this is not a post-pass over the row: the
+    // pixels the shift brings in have to come from somewhere real, and a
+    // shift that left them zero would draw a black bar down the left edge
+    // of every scrolling playfield.
+    let lead_bytes = if scroll == 0 { 0 } else { 2 };
+    let fetch_bytes = row_bytes + lead_bytes;
+    for plane in 0..usize::from(live.planes()) {
+        let address = live.bitplanes[plane];
+        let fetch_from = address.wrapping_sub(lead_bytes as u32);
+        let bytes = memory(fetch_from, fetch_bytes).ok_or(DisplayError::Unmapped {
+            plane,
+            first: *band.start(),
+            last: *band.end(),
+            address: fetch_from,
+            length: fetch_bytes,
+        })?;
+        // Capped at what was asked for rather than trusted: `memory` is the
+        // caller's, and a closure answering with more would index past the
+        // end of the row and panic.
+        let lead_bits = lead_bytes * 8;
+        for (byte_index, byte) in bytes.iter().take(fetch_bytes).enumerate() {
+            for bit in 0..8_usize {
+                // Where this fetched bit is emitted: the shifter's own
+                // arithmetic, with the extra word occupying the columns
+                // below zero that the delay pulls into view.
+                let Some(x) = (byte_index * 8 + bit + usize::from(scroll)).checked_sub(lead_bits)
+                else {
+                    continue;
+                };
+                if x >= width {
+                    continue;
+                }
+                if (byte >> (7 - bit)) & 1 == 1 {
+                    row[x] |= 1 << plane;
+                }
+            }
+        }
+        // Odd-numbered bitplanes (1, 3, 5) take BPL1MOD; even ones take
+        // BPL2MOD. Counted from one as the hardware names them, which is
+        // why plane 0 here is bitplane 1.
+        let modulo = if plane.is_multiple_of(2) {
+            live.bpl1mod
+        } else {
+            live.bpl2mod
+        };
+        live.bitplanes[plane] = address
+            .wrapping_add(row_bytes as u32)
+            .wrapping_add(modulo as u32);
+    }
+    Ok(())
+}
+
+/// Colour one row, with whichever sprite pixels show over its playfield.
+fn draw_row(
+    live: &DisplayRegisters,
+    sprite_lines: &[Option<SpriteLine>; MAXIMUM_SPRITES],
+    indices: &[u8],
+    sources: &mut [PixelSource],
+    rgba: &mut [u8],
+) {
+    let first_fetched_pixel = i32::from(live.ddfstrt) * 2 + 17;
+    let pixels = indices.iter().zip(sources).zip(rgba.as_chunks_mut::<4>().0);
+    for (x, ((&index, source), rgba)) in pixels.enumerate() {
+        let raster_x = first_fetched_pixel + i32::try_from(x).unwrap_or(i32::MAX);
+        let sprite = visible_sprite_pixel(
+            sprite_lines,
+            raster_x,
+            index != 0,
+            (live.bplcon2 & 0x7) as u8,
+        );
+        let colour_index = sprite.map_or(index, |(_, colour)| colour);
+        if let Some(sprite) = sprite.and_then(|(channel, _)| PixelSource::sprite(channel)) {
+            *source = sprite;
+        }
+        let colour = live
+            .palette
+            .get(usize::from(colour_index))
+            .copied()
+            .unwrap_or_default();
+        let [red, green, blue] = rgb4_to_rgb8(colour);
+        *rgba = [red, green, blue, 0xff];
+    }
 }
 
 /// One object in a sprite DMA channel's sequential data structure.
@@ -911,45 +928,21 @@ impl ScheduledChange {
     /// list that scrolls part-way down the frame is the ordinary way a program
     /// scrolls at all — and a band this model cannot describe must refuse where
     /// it appears rather than be reconstructed as the band above it.
-    fn apply(
-        &self,
-        pointers: &mut [u32; MAXIMUM_PLANES],
-        sprites: &mut [u32; MAXIMUM_SPRITES],
-        palette: &mut [u16; 32],
-        modulos: &mut (i16, i16),
-        scroll: &mut u8,
-        bplcon2: &mut u16,
-    ) -> Result<(), DisplayError> {
+    fn apply(&self, live: &mut DisplayRegisters, scroll: &mut u8) -> Result<(), DisplayError> {
         match self.register {
             offsets::BPLCON1 => *scroll = single_playfield_scroll(self.value)?,
-            offsets::BPLCON2 => *bplcon2 = self.value,
-            offsets::BPL1MOD => modulos.0 = self.value as i16,
-            offsets::BPL2MOD => modulos.1 = self.value as i16,
-            register if (offsets::BPL1PTH..offsets::BPL1PTH + 4 * 8).contains(&register) => {
-                let plane = usize::from((register - offsets::BPL1PTH) / 4);
-                let Some(pointer) = pointers.get_mut(plane) else {
-                    return Ok(());
-                };
-                if (register - offsets::BPL1PTH).is_multiple_of(4) {
-                    *pointer = (*pointer & 0x0000_ffff) | (u32::from(self.value) << 16);
-                } else {
-                    *pointer = (*pointer & 0xffff_0000) | u32::from(self.value);
-                }
+            offsets::BPLCON2 => live.bplcon2 = self.value,
+            offsets::BPL1MOD => live.bpl1mod = self.value as i16,
+            offsets::BPL2MOD => live.bpl2mod = self.value as i16,
+            register if pointer_registers(offsets::BPL1PTH).contains(&register) => {
+                self.set_pointer_half(&mut live.bitplanes, offsets::BPL1PTH);
             }
-            register if (offsets::SPR0PTH..offsets::SPR0PTH + 4 * 8).contains(&register) => {
-                let sprite = usize::from((register - offsets::SPR0PTH) / 4);
-                let Some(pointer) = sprites.get_mut(sprite) else {
-                    return Ok(());
-                };
-                if (register - offsets::SPR0PTH).is_multiple_of(4) {
-                    *pointer = (*pointer & 0x0000_ffff) | (u32::from(self.value) << 16);
-                } else {
-                    *pointer = (*pointer & 0xffff_0000) | u32::from(self.value);
-                }
+            register if pointer_registers(offsets::SPR0PTH).contains(&register) => {
+                self.set_pointer_half(&mut live.sprites, offsets::SPR0PTH);
             }
             register if crate::registers::is_color_register(register) => {
                 let index = usize::from((register - offsets::COLOR00) / 2);
-                if let Some(colour) = palette.get_mut(index) {
+                if let Some(colour) = live.palette.get_mut(index) {
                     *colour = self.value & 0x0fff;
                 }
             }
@@ -957,6 +950,26 @@ impl ScheduledChange {
         }
         Ok(())
     }
+
+    /// Write one half of the pointer this change names, in the bank of pointer
+    /// registers starting at `first`. A pointer past the end of `pointers` is
+    /// one this model does not fetch through, and is left alone.
+    fn set_pointer_half(&self, pointers: &mut [u32], first: u16) {
+        let offset = self.register - first;
+        let Some(pointer) = pointers.get_mut(usize::from(offset / 4)) else {
+            return;
+        };
+        if offset.is_multiple_of(4) {
+            *pointer = (*pointer & 0x0000_ffff) | (u32::from(self.value) << 16);
+        } else {
+            *pointer = (*pointer & 0xffff_0000) | u32::from(self.value);
+        }
+    }
+}
+
+/// The registers of a bank of eight pointers starting at `first`.
+const fn pointer_registers(first: u16) -> Range<u16> {
+    first..first + 4 * 8
 }
 
 /// What the Copper does to the display registers, line by line.
@@ -978,7 +991,7 @@ fn copper_schedule(
                 if crate::copper::is_display_register(register)
                     || register == offsets::BPL1MOD
                     || register == offsets::BPL2MOD
-                    || (offsets::SPR0PTH..offsets::SPR0PTH + 4 * 8).contains(&register)
+                    || pointer_registers(offsets::SPR0PTH).contains(&register)
                 {
                     schedule.push(ScheduledChange {
                         line,

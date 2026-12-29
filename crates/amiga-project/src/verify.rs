@@ -329,14 +329,6 @@ impl VerifyReport {
     }
 }
 
-fn digest(bytes: &[u8]) -> String {
-    use sha2::{Digest as _, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 /// Verify every source and object, writing nothing.
 ///
 /// Uses default [`VerificationLimits`]; [`verify_with_limits`] accepts explicit
@@ -454,39 +446,7 @@ fn resolve<'a>(
                 }
             }
             let maximum = limits.maximum_object_bytes.min(retained_remaining);
-            let recovered = if object.size > maximum {
-                Err(ObjectStatus::Unrecoverable {
-                    reason: format!(
-                        "object exceeds the available {maximum}-byte verification budget"
-                    ),
-                })
-            } else {
-                match &object.selector {
-                    Some(Selector::Range { offset, length }) => {
-                        let start = usize::try_from(*offset).unwrap_or(usize::MAX);
-                        let len = usize::try_from(*length).unwrap_or(usize::MAX);
-                        match start
-                            .checked_add(len)
-                            .and_then(|end| parent.get(start..end))
-                        {
-                            Some(bytes) if bytes.len() as u64 <= maximum => Ok(bytes.to_vec()),
-                            Some(_) => Err(ObjectStatus::Unrecoverable {
-                                reason: format!(
-                                    "range exceeds the available {maximum}-byte verification budget"
-                                ),
-                            }),
-                            None => Err(ObjectStatus::SelectorOutOfRange),
-                        }
-                    }
-                    Some(selector) => recover
-                        .recover_bounded(selector, parent, &inputs, maximum)
-                        .map_err(|reason| ObjectStatus::Unrecoverable { reason }),
-                    None => Err(ObjectStatus::Unrecoverable {
-                        reason: "the object has no selector".to_owned(),
-                    }),
-                }
-            };
-            let status = match recovered {
+            let status = match recover_selected(object, parent, &inputs, recover, maximum) {
                 Ok(bytes) => finish(
                     object,
                     bytes,
@@ -511,6 +471,42 @@ fn resolve<'a>(
     (report, bytes_of)
 }
 
+/// The bytes `object`'s selector names in `parent`, within `maximum`.
+fn recover_selected(
+    object: &crate::document::Object,
+    parent: &[u8],
+    inputs: &BTreeMap<&str, &[u8]>,
+    recover: &dyn Recover,
+    maximum: u64,
+) -> Result<Vec<u8>, ObjectStatus> {
+    let unrecoverable = |reason| Err(ObjectStatus::Unrecoverable { reason });
+    if object.size > maximum {
+        return unrecoverable(format!(
+            "object exceeds the available {maximum}-byte verification budget"
+        ));
+    }
+    match &object.selector {
+        Some(Selector::Range { offset, length }) => {
+            let start = usize::try_from(*offset).unwrap_or(usize::MAX);
+            let len = usize::try_from(*length).unwrap_or(usize::MAX);
+            match start
+                .checked_add(len)
+                .and_then(|end| parent.get(start..end))
+            {
+                Some(bytes) if bytes.len() as u64 <= maximum => Ok(bytes.to_vec()),
+                Some(_) => unrecoverable(format!(
+                    "range exceeds the available {maximum}-byte verification budget"
+                )),
+                None => Err(ObjectStatus::SelectorOutOfRange),
+            }
+        }
+        Some(selector) => recover
+            .recover_bounded(selector, parent, inputs, maximum)
+            .or_else(unrecoverable),
+        None => unrecoverable("the object has no selector".to_owned()),
+    }
+}
+
 /// Record a recovered object's bytes and compare them against its pin.
 fn finish<'a>(
     object: &'a crate::document::Object,
@@ -524,7 +520,7 @@ fn finish<'a>(
             reason: format!("recovered output exceeds the {maximum}-byte verification budget"),
         };
     }
-    let actual = digest(&bytes);
+    let actual = amiga_core::sha256(&bytes);
     if actual != object.sha256 {
         return ObjectStatus::Mismatch {
             expected: object.sha256.clone(),
@@ -599,7 +595,7 @@ fn verify_source<'a>(
             )
         }) {
             Ok(bytes) => {
-                let actual = digest(&bytes);
+                let actual = amiga_core::sha256(&bytes);
                 let expected = source.sha256.clone().unwrap_or_default();
                 if actual != expected {
                     return SourceStatus::Mismatch {
@@ -634,13 +630,7 @@ fn verify_source<'a>(
             match inventory_bounded(&path, maximum_source_bytes, source_remaining) {
                 Ok(walked) => {
                     let expected = source.tree_sha256.clone().unwrap_or_default();
-                    let actual = crate::tree_sha256(
-                        &walked
-                            .files
-                            .iter()
-                            .map(|file| (file.path.clone(), file.size, file.sha256.clone()))
-                            .collect::<Vec<_>>(),
-                    );
+                    let actual = walked.tree_sha256();
                     if actual == expected {
                         SourceStatus::Verified
                     } else {
@@ -818,7 +808,7 @@ fn walk(
             Ok(bytes) => tree.files.push(InventoryFile {
                 path: relative,
                 size: bytes.len() as u64,
-                sha256: digest(&bytes),
+                sha256: amiga_core::sha256(&bytes),
             }),
             Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
                 return Err(error.to_string());

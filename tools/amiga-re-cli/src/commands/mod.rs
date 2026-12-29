@@ -144,6 +144,133 @@ macro_rules! part {
 
 pub(crate) use {part, row};
 
+/// Split a source path into the root an adapter serves and the identity a
+/// request names, which is never the host path itself.
+pub(crate) fn split_source(path: &Path) -> Result<(PathBuf, amiga_operations::SourceName)> {
+    amiga_operations::split_host_path(path)
+        .with_context(|| format!("{} does not name a readable file", path.display()))
+}
+
+/// The one file a command reads, and what the router needs to read it.
+pub(crate) struct HostSource {
+    /// Where the file is, with any `@name` reference resolved. For what this
+    /// frontend prints; nothing that crosses the operation API carries it.
+    pub(crate) path: PathBuf,
+    name: amiga_operations::SourceName,
+    resolver: amiga_operations::FilesystemSourceResolver,
+}
+
+impl HostSource {
+    /// Resolve the path the user typed.
+    pub(crate) fn resolve(path: &Path) -> Result<Self> {
+        Self::at(resolve_media_path(path)?)
+    }
+
+    /// Name a path that is already resolved.
+    pub(crate) fn at(path: PathBuf) -> Result<Self> {
+        let (root, name) = split_source(&path)?;
+        Ok(Self {
+            path,
+            name,
+            resolver: amiga_operations::FilesystemSourceResolver::new(root),
+        })
+    }
+
+    /// The identity a request names the file by.
+    pub(crate) fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    /// A context whose sources are the file's own directory.
+    pub(crate) fn context(&self) -> amiga_operations::ExecutionContext<'_> {
+        amiga_operations::ExecutionContext::new(&self.resolver)
+    }
+}
+
+/// Name several files under the one directory that holds them all.
+///
+/// One root, because the source resolver has one. Files from two directories
+/// are a real case and are refused by name rather than half-read: a comparison
+/// missing one of its sides would answer a question nobody asked. `what` is the
+/// singular of what the files are.
+pub(crate) fn split_compared_sources(
+    paths: &[PathBuf],
+    what: &str,
+) -> Result<(PathBuf, Vec<String>)> {
+    let mut base: Option<PathBuf> = None;
+    let mut names = Vec::with_capacity(paths.len());
+    for path in paths {
+        let resolved = resolve_media_path(path)?;
+        let (root, name) = split_source(&resolved)?;
+        let first = base.get_or_insert_with(|| root.clone());
+        if *first != root {
+            bail!(
+                "every {what} must live in one directory; {} is in {} but the first is in {}",
+                resolved.display(),
+                root.display(),
+                first.display()
+            );
+        }
+        names.push(name.as_str().to_owned());
+    }
+    let base = base.with_context(|| format!("no {what}s to compare"))?;
+    Ok((base, names))
+}
+
+/// Execute a read, failing on the errors it reports.
+pub(crate) fn execute(
+    document: amiga_operations::OperationRequestDocument,
+    context: &amiga_operations::ExecutionContext<'_>,
+) -> Result<amiga_operations::OperationOutcome> {
+    execute_as(amiga_operations::ExecutionMode::Read, document, context)
+}
+
+/// Execute one half of a reviewed write — or a read — failing on the errors it
+/// reports.
+pub(crate) fn execute_as(
+    mode: amiga_operations::ExecutionMode,
+    document: amiga_operations::OperationRequestDocument,
+    context: &amiga_operations::ExecutionContext<'_>,
+) -> Result<amiga_operations::OperationOutcome> {
+    let mut envelope = amiga_operations::RequestEnvelope::read(document);
+    envelope.execution.mode = mode;
+    let outcome = amiga_operations::Router::execute(&envelope, context);
+    fail_on_errors(&outcome)?;
+    Ok(outcome)
+}
+
+/// The mode that commits exactly the plan a preparation showed.
+pub(crate) fn approve(plan_sha256: &str) -> amiga_operations::ExecutionMode {
+    amiga_operations::ExecutionMode::CommitReviewed {
+        approved_plan_sha256: plan_sha256.to_owned(),
+    }
+}
+
+/// Say on standard error what a tree-writing export wrote, so the document on
+/// standard output stays pipeable.
+pub(crate) fn report_written(plan: &amiga_operations::WritePlan, directory: &Path) {
+    eprintln!(
+        "Wrote {} file(s) to {}",
+        plan.files.len(),
+        directory.display()
+    );
+    eprintln!("Plan SHA-256: {}", plan.plan_sha256);
+}
+
+/// The files a plan wrote, for a summary line.
+pub(crate) fn written_paths(plan: &amiga_operations::WritePlan) -> String {
+    plan.files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Parse one number of a compound flag, naming the part that is not one.
+pub(crate) fn parse_number(text: &str, what: &str) -> Result<u32> {
+    amiga_core::parse_u32(text).map_err(|message| anyhow::anyhow!("{what}: {message}"))
+}
+
 /// Split a file path into the destination root an adapter serves and the
 /// directory identity a request names.
 ///
@@ -198,22 +325,18 @@ pub(crate) fn commit_reviewed(
     document: amiga_operations::OperationRequestDocument,
     context: &amiga_operations::ExecutionContext<'_>,
     what: &str,
-    plan_digest: impl Fn(&amiga_operations::OperationOutcome) -> Option<String>,
+    plan: impl Fn(&amiga_operations::OperationOutcome) -> Option<&amiga_operations::WritePlan>,
 ) -> Result<amiga_operations::OperationOutcome> {
-    let mut prepare = amiga_operations::RequestEnvelope::read(document.clone());
-    prepare.execution.mode = amiga_operations::ExecutionMode::Prepare;
-    let prepared = amiga_operations::Router::execute(&prepare, context);
-    fail_on_errors(&prepared).with_context(|| format!("failed to prepare the {what}"))?;
-    let digest = plan_digest(&prepared)
-        .with_context(|| format!("the {what} operation produced no write plan"))?;
-
-    let mut commit = amiga_operations::RequestEnvelope::read(document);
-    commit.execution.mode = amiga_operations::ExecutionMode::CommitReviewed {
-        approved_plan_sha256: digest,
-    };
-    let committed = amiga_operations::Router::execute(&commit, context);
-    fail_on_errors(&committed).with_context(|| format!("failed to write the {what}"))?;
-    Ok(committed)
+    let prepared = execute_as(
+        amiga_operations::ExecutionMode::Prepare,
+        document.clone(),
+        context,
+    )
+    .with_context(|| format!("failed to prepare the {what}"))?;
+    let reviewed =
+        plan(&prepared).with_context(|| format!("the {what} operation produced no write plan"))?;
+    execute_as(approve(&reviewed.plan_sha256), document, context)
+        .with_context(|| format!("failed to write the {what}"))
 }
 
 /// The bounds a sandbox run gets from this frontend.

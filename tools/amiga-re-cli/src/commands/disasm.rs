@@ -14,11 +14,9 @@ pub(crate) fn strings_dump(
     contains: Option<&str>,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let mut arguments =
-        amiga_operations::StringsScanArguments::new(name.as_str()).with_minimum_length(min);
+        amiga_operations::StringsScanArguments::new(source.name()).with_minimum_length(min);
     if let Some(index) = hunk {
         arguments = arguments.in_hunk(index);
     }
@@ -26,15 +24,11 @@ pub(crate) fn strings_dump(
         arguments = arguments.containing(needle);
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisStringsScan(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to scan {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisStringsScan(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to scan {}", source.path.display()))?;
     let scan = outcome
         .analysis_strings_scan()
         .context("the string scan returned no result")?;
@@ -75,10 +69,8 @@ pub(crate) fn scan_pointers(
     let base = base_args.resolve(config.as_ref());
     let origin = base.map_or(0, |base| base.origin);
 
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let mut arguments = amiga_operations::PointerScanArguments::new(name.as_str())
+    let source = HostSource::resolve(path)?;
+    let mut arguments = amiga_operations::PointerScanArguments::new(source.name())
         .in_hunk(hunk)
         .mapped_at(origin)
         .with_minimum_entries(minimum);
@@ -86,15 +78,11 @@ pub(crate) fn scan_pointers(
         arguments = arguments.with_word_scale(scale);
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisPointersScan(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to scan {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisPointersScan(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to scan {}", source.path.display()))?;
     let scan = outcome
         .analysis_pointers_scan()
         .context("the pointer scan returned no result")?;
@@ -243,6 +231,20 @@ impl Prepared {
     /// What the analysis read, as a display identity rather than a host path.
     pub(crate) fn source_label(&self) -> &str {
         &self.source_label
+    }
+
+    /// The analyzed bytes as the one source of a request, under the identity
+    /// that request names them by. They are already in memory, and a pinned raw
+    /// or recovered image has no file to name.
+    pub(crate) fn as_source(
+        &self,
+    ) -> Result<(
+        amiga_operations::SourceName,
+        amiga_operations::InMemorySourceResolver,
+    )> {
+        let name = amiga_operations::SourceName::parse("analysis-input")?;
+        let source = amiga_operations::ResolvedSource::new(name.clone(), self.bytes.clone().into());
+        Ok((name, amiga_operations::InMemorySourceResolver::new(source)))
     }
 
     /// The bytes of the analyzed code region.
@@ -608,55 +610,41 @@ pub(crate) fn prepare_code_analysis(
 fn disassemble(
     path: &Path,
     arguments: amiga_operations::CodeDisassembleArguments,
-) -> Result<(amiga_operations::CodeDisassembleResult, PathBuf)> {
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+) -> Result<amiga_operations::CodeDisassembleResult> {
+    let source = HostSource::resolve(path)?;
     let arguments = amiga_operations::CodeDisassembleArguments {
-        source: amiga_operations::SourceLocator::file(name.as_str()),
+        source: amiga_operations::SourceLocator::file(source.name()),
         ..arguments
     };
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeDisassemble(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to disassemble {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeDisassemble(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to disassemble {}", source.path.display()))?;
     let result = outcome
         .analysis_code_disassemble()
         .context("the disassembly returned no result")?
         .clone();
     print_warnings(&outcome);
-    Ok((result, resolved))
+    Ok(result)
 }
 
 fn disassemble_prepared(
     prepared: &Prepared,
     mut arguments: amiga_operations::CodeDisassembleArguments,
 ) -> Result<amiga_operations::CodeDisassembleResult> {
-    let name = amiga_operations::SourceName::parse("analysis-input")?;
+    let (name, sources) = prepared.as_source()?;
     arguments.source = amiga_operations::SourceLocator::file(name.as_str());
     arguments.region = prepared.region();
     arguments.hunk =
         (prepared.region() == amiga_operations::CodeRegion::Hunk).then_some(prepared.hunk());
     arguments.expected_sha256 = prepared.expected_sha256().map(str::to_owned);
-    let sources = amiga_operations::InMemorySourceResolver::new(
-        amiga_operations::ResolvedSource::new(name, prepared.bytes.clone().into()),
-    );
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeDisassemble(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to disassemble {}", prepared.source_label()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeDisassemble(arguments),
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .with_context(|| format!("failed to disassemble {}", prepared.source_label()))?;
     let result = outcome
         .analysis_code_disassemble()
         .context("the disassembly returned no result")?
@@ -666,7 +654,7 @@ fn disassemble_prepared(
 }
 
 pub(crate) fn disasm_linear(path: &Path, hunk: u32, start: u32, end: Option<u32>) -> Result<()> {
-    let (result, _) = disassemble(
+    let result = disassemble(
         path,
         amiga_operations::CodeDisassembleArguments::new("")
             .in_hunk(hunk)
@@ -819,13 +807,11 @@ pub(crate) fn disasm_flow(
         writeln!(listing, "; Names: {}", names.provenance())?;
     }
     if result.origin.is_some() {
-        let offsets = flow
-            .entries
-            .iter()
-            .map(|offset| format!("{offset:#x}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(listing, "; Rebased; entry offsets: {offsets}")?;
+        writeln!(
+            listing,
+            "; Rebased; entry offsets: {}",
+            offset_list(&flow.entries)
+        )?;
     }
     match result.region {
         amiga_operations::CodeRegion::Hunk => writeln!(
@@ -895,7 +881,7 @@ fn write_bounds_header(
             "{} of {} function(s): {}",
             bounds.functions.len(),
             flow.function_total,
-            offsets(&bounds.functions)
+            offset_list(&bounds.functions)
         ));
     }
     if bounds.start.is_some() || bounds.end.is_some() {
@@ -937,7 +923,7 @@ fn write_bounds_header(
             writeln!(
                 listing,
                 "; Calls leaving the selection: {}",
-                offsets(&leaving)
+                offset_list(&leaving)
             )?;
         }
         if flow.call_total > flow.calls.len() as u64 {
@@ -956,7 +942,7 @@ fn write_bounds_header(
             writeln!(
                 listing,
                 "; Unresolved flow inside the selection: {}",
-                offsets(&unresolved)
+                offset_list(&unresolved)
             )?;
         }
         // Ownership is what a --function bound selects on, so a capped owner
@@ -977,8 +963,8 @@ fn write_bounds_header(
     Ok(())
 }
 
-/// `0x2a, 0x1f0` — the spelling every offset list in this listing uses.
-fn offsets(values: &[u32]) -> String {
+/// `0x2a, 0x1f0` — the spelling every offset list uses.
+pub(crate) fn offset_list(values: &[u32]) -> String {
     values
         .iter()
         .map(|value| format!("{value:#x}"))
@@ -1278,10 +1264,8 @@ pub(crate) fn disasm_globals(
     if absolute && naming.base.is_none() {
         bail!("--absolute needs a base (pass --base or set config [base])");
     }
-    let resolved = resolve_media_path(&target.executable)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let mut arguments = amiga_operations::CodeGlobalsArguments::new(name.as_str())
+    let source = HostSource::resolve(&target.executable)?;
+    let mut arguments = amiga_operations::CodeGlobalsArguments::new(source.name())
         .in_hunk(target.hunk)
         .from_entries(entry_offsets(naming.base, &target.entry)?)
         .through_register(base_register);
@@ -1292,16 +1276,11 @@ pub(crate) fn disasm_globals(
         arguments = arguments.with_derived();
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeGlobals(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to map globals in {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeGlobals(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to map globals in {}", source.path.display()))?;
     let globals = outcome
         .analysis_code_globals()
         .context("the globals map returned no result")?;
@@ -1514,26 +1493,19 @@ pub(crate) fn disasm_fixed_point(
 ) -> Result<()> {
     let mut out = Document::new();
     let naming = Naming::resolve(config_override, target)?;
-    let resolved = resolve_media_path(&target.executable)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let mut arguments = amiga_operations::CodeFixedPointArguments::new(name.as_str())
+    let source = HostSource::resolve(&target.executable)?;
+    let mut arguments = amiga_operations::CodeFixedPointArguments::new(source.name())
         .in_hunk(target.hunk)
         .from_entries(entry_offsets(naming.base, &target.entry)?);
     if let Some(base) = naming.base {
         arguments = arguments.mapped_at(base.origin);
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeFixedPoint(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to scan {} for fixed point", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeFixedPoint(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to scan {} for fixed point", source.path.display()))?;
     let fixed = outcome
         .analysis_code_fixed_point()
         .context("the fixed-point scan returned no result")?;
@@ -1620,7 +1592,6 @@ pub(crate) fn stub_symbol_name(address: u32) -> String {
 /// `[[symbols]]` stub. Addresses are absolute when a base is set, else
 /// hunk-relative. An entry already named by the config keeps that name, so
 /// re-seeding after some routines are renamed does not lose the names.
-/// Emit the discovered function entries as a pasteable `[[symbols]]` stub.
 ///
 /// Answered by `analysis.code.disassemble` in flow mode rather than by an
 /// operation of its own: the function set it needs is already in that
@@ -1759,7 +1730,7 @@ pub(crate) fn code_analysis(
 ) -> Result<CodeAnalysis> {
     let naming = Naming::resolve(config_override, target)?;
     let arguments = flow_request(&naming, target, None)?;
-    let (result, _) = disassemble(&target.executable, arguments)?;
+    let result = disassemble(&target.executable, arguments)?;
     let flow = result
         .flow
         .context("the flow analysis reported no traversal")?;
@@ -1772,25 +1743,19 @@ fn callgraph(
     target: &AnalysisArgs,
 ) -> Result<(amiga_operations::CodeCallgraphResult, Naming)> {
     let naming = Naming::resolve(config_override, target)?;
-    let resolved = resolve_media_path(&target.executable)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let mut arguments = amiga_operations::CodeCallgraphArguments::new(name.as_str())
+    let source = HostSource::resolve(&target.executable)?;
+    let mut arguments = amiga_operations::CodeCallgraphArguments::new(source.name())
         .in_hunk(target.hunk)
         .from_entries(entry_offsets(naming.base, &target.entry)?);
     if let Some(base) = naming.base {
         arguments = arguments.mapped_at(base.origin);
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisCodeCallgraph(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to graph {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisCodeCallgraph(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to graph {}", source.path.display()))?;
     let graph = outcome
         .analysis_code_callgraph()
         .context("the call graph returned no result")?
@@ -2008,22 +1973,18 @@ pub(crate) fn xref_addr(
     let mut roots = None;
     if let Some(path) = executable {
         let resolved = resolve_media_path(path)?;
-        let (root, name) = amiga_operations::split_host_path(&resolved)
-            .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+        let (root, name) = split_source(&resolved)?;
         arguments =
             arguments.anchored_on(amiga_operations::HunkAnchor::new(name.as_str()).in_hunk(hunk));
         roots = Some(root);
     }
 
     let sources = amiga_operations::FilesystemSourceResolver::new(roots.unwrap_or_default());
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisAddressResolve(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to resolve {value:#x}"))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisAddressResolve(arguments),
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .with_context(|| format!("failed to resolve {value:#x}"))?;
     let resolved = outcome
         .analysis_address_resolve()
         .context("the address resolution returned no result")?;
@@ -2189,10 +2150,8 @@ fn address_references(
 ) -> Result<CrossReferences> {
     let config = optional_config(config_override)?.map(|(_, config)| config);
     let base = target.base.resolve(config.as_ref());
-    let resolved = resolve_media_path(&target.executable)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let mut arguments = amiga_operations::AddressReferencesArguments::new(name.as_str())
+    let source = HostSource::resolve(&target.executable)?;
+    let mut arguments = amiga_operations::AddressReferencesArguments::new(source.name())
         .in_hunk(target.hunk)
         .from_entries(entry_offsets(base, &target.entry)?);
     if let Some(base) = base {
@@ -2202,23 +2161,18 @@ fn address_references(
         arguments = arguments.naming(address);
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisAddressReferences(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to cross-reference {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisAddressReferences(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to cross-reference {}", source.path.display()))?;
     let result = outcome
         .analysis_address_references()
         .context("the cross-reference returned no result")?
         .clone();
     print_warnings(&outcome);
     let names =
-        crate::commands::ProjectNames::for_bytes(crate::project_override(), &load(&resolved)?);
+        crate::commands::ProjectNames::for_bytes(crate::project_override(), &load(&source.path)?);
     Ok(CrossReferences {
         result,
         names,

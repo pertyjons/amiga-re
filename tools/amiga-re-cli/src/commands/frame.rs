@@ -14,46 +14,16 @@ pub(crate) fn frame_capture(
     options: &FrameArgs,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(&target.executable)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(&target.executable)?;
 
     let config = optional_config(config_override)?.map(|(_, config)| config);
     let base = target.base.resolve(config.as_ref());
-    let (load_origin, entry_offset) = match base {
-        Some(base) => {
-            let entry = target.entry.unwrap_or_else(|| base.default_entry());
-            let offset = entry
-                .checked_sub(base.origin)
-                .with_context(|| format!("entry {entry:#x} is below the mapped origin"))?;
-            (base.origin, offset)
-        }
-        None => (0x1000, target.entry.unwrap_or(0)),
-    };
+    let (load_origin, entry_offset) = sandbox_entry(target, base)?;
 
-    let mut run = amiga_operations::SandboxRunArguments::new(source_name.as_str())
-        .with_hunk(target.hunk)
-        .at_origin(load_origin)
-        .with_entry_offset(entry_offset)
-        .with_maximum_steps(target.max_steps);
-    run.stack = Some(amiga_operations::StackRegion {
-        base: target.stack_base,
-        size: target.stack_size,
-    });
+    let watched = parse_watchpoints(&watch.watch)?;
+    let mut run = sandbox_run_arguments(source.name(), target, load_origin, entry_offset)?;
     run.stop_on_watch = watch.watch_stop;
-    run.watch = watch
-        .watch
-        .iter()
-        .map(|spec| parse_watchpoint(spec))
-        .collect::<Result<Vec<_>>>()?;
-    for spec in &target.hunk_base {
-        let (hunk, address) = parse_hunk_base(spec)?;
-        run.hunk_bases
-            .push(amiga_operations::HunkBase { hunk, address });
-    }
-    let (data, address) = register_seeds(&target.reg)?;
-    run.data_registers = Some(data);
-    run.address_registers = Some(address);
+    run.watch = watched;
 
     let mut call = amiga_operations::SandboxCallArguments::new(run)
         // Always: a frame is reconstructed from the chip page's registers, and
@@ -69,30 +39,23 @@ pub(crate) fn frame_capture(
     }
     for spec in &options.poke {
         let (address, bytes) = parse_poke_spec(spec)?;
-        let mut hex = String::with_capacity(bytes.len() * 2);
-        for byte in &bytes {
-            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{byte:02x}"));
-        }
-        call.memory_seeds
-            .push(amiga_operations::MemorySeed::hex(address, hex));
+        call.memory_seeds.push(amiga_operations::MemorySeed::hex(
+            address,
+            hex::encode(bytes),
+        ));
     }
 
     let mut capture = amiga_operations::FrameCaptureArguments::new(call);
     capture.until_raster_line = options.until_line;
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let frame = match options.output.as_deref() {
         None => {
-            let context =
-                amiga_operations::ExecutionContext::new(&sources).with_limits(sandbox_limits());
-            let outcome = amiga_operations::Router::execute(
-                &amiga_operations::RequestEnvelope::read(
-                    amiga_operations::OperationRequestDocument::EnvFrameCapture(capture),
-                ),
+            let context = source.context().with_limits(sandbox_limits());
+            let outcome = execute(
+                amiga_operations::OperationRequestDocument::EnvFrameCapture(capture),
                 &context,
-            );
-            fail_on_errors(&outcome)
-                .with_context(|| format!("failed to capture a frame of {}", resolved.display()))?;
+            )
+            .with_context(|| format!("failed to capture a frame of {}", source.path.display()))?;
             let frame = outcome
                 .env_frame_capture()
                 .context("the capture returned no result")?
@@ -105,7 +68,8 @@ pub(crate) fn frame_capture(
         Some(path) => {
             let (output_base, destination) = split_destination_dir(path)?;
             let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-            let context = amiga_operations::ExecutionContext::new(&sources)
+            let context = source
+                .context()
                 .with_destinations(&destinations)
                 .with_limits(sandbox_limits());
             let committed = commit_reviewed(
@@ -118,21 +82,12 @@ pub(crate) fn frame_capture(
                 ),
                 &context,
                 "frame",
-                |outcome| {
-                    outcome
-                        .env_frame_capture_export()
-                        .map(|export| export.plan.plan_sha256.clone())
-                },
+                |outcome| Some(&outcome.env_frame_capture_export()?.plan),
             )?;
             let export = committed
                 .env_frame_capture_export()
                 .context("the frame export returned no result")?;
-            eprintln!(
-                "Wrote {} file(s) to {}",
-                export.plan.files.len(),
-                path.display()
-            );
-            eprintln!("Plan SHA-256: {}", export.plan.plan_sha256);
+            report_written(&export.plan, path);
             print_warnings(&committed);
             export.frame.clone()
         }

@@ -12,85 +12,43 @@
 //! ramp — and records which it used in the plan, since a different palette is a
 //! different PNG and must therefore be a different plan digest.
 
+use super::Answer;
+use super::export::{Reviewed, ReviewedExport, file_digests};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedBitmapExport, NormalizedMode};
-use crate::output::{DestinationError, PlannedOutput, WritePlan};
+use crate::output::DestinationKind;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{BitmapExportResult, OperationOutcome, OperationResult, SourcePin};
+use crate::response::{BitmapExportResult, OperationResult};
 
 pub(crate) fn run(
     request: &NormalizedBitmapExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::GraphicsBitmapExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    // The decode is the decode operation's, run through its handler rather than
-    // reimplemented: one set of bounds, one set of diagnostics, one answer.
-    let decoded = super::bitmap_decode::run(
-        &request.decode,
-        context,
-        diagnostics.clone(),
-        digest.clone(),
-        events,
-    );
-    let image = match decoded.status {
-        Status::Success => match decoded.graphics_bitmap_decode() {
-            Some(image) => image.clone(),
-            None => {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::GraphicsPlanarUndecodable,
-                    "the decode succeeded without producing an image".to_owned(),
-                ));
-                return outcome(Status::Error, diagnostics, None);
-            }
-        },
-        // Every way the decode can fail is already a decided status with decided
-        // diagnostics; carrying them through unchanged is what keeps
-        // `graphics.bitmap.export` and `graphics.bitmap.decode` telling the same
-        // story about the same bytes.
-        status => return outcome(status, decoded.diagnostics, None),
+    // The decode is the decode operation's rather than a second one: every way
+    // it can fail is already a decided status with decided diagnostics.
+    let Some(image) = super::bitmap_decode::decode(&request.decode, context, events)? else {
+        return Ok((Status::Cancelled, None));
     };
 
     let color_count = 1_usize << u32::from(image.planes);
     let palette = match &request.palette {
         Some(colors) if colors.len() < color_count => {
-            diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!(
-                        "the palette has {} colors but {} planes address {color_count}",
-                        colors.len(),
-                        image.planes
-                    ),
-                )
-                .at("$.request.arguments.palette"),
-            );
-            return outcome(Status::Error, diagnostics, None);
+            return Err(Diagnostic::error(
+                DiagnosticCode::RequestArgumentOutOfRange,
+                format!(
+                    "the palette has {} colors but {} planes address {color_count}",
+                    colors.len(),
+                    image.planes
+                ),
+            )
+            .at("$.request.arguments.palette"));
         }
         Some(colors) => colors[..color_count].to_vec(),
         // A documented ramp rather than an arbitrary one: an export with no
@@ -107,137 +65,58 @@ pub(crate) fn run(
         width: image.width,
         height: image.height,
         planes: image.planes,
-        pixels: image.indices.clone(),
+        pixels: image.indices,
     };
-    // A bob's mask becomes PNG transparency, which is the only place the two
-    // shapes differ once the pixels exist.
-    let alpha: Option<Vec<u8>> = None;
-    let png = match amiga_hw::encode_indexed_png(&indexed, &rgb, alpha.as_deref()) {
-        Ok(png) => png,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::GraphicsEncodeFailed,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let png = amiga_hw::encode_indexed_png(&indexed, &rgb, None).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::GraphicsEncodeFailed, error.to_string())
+    })?;
     events.emit(OperationEvent::Progress {
         phase: "encode_png",
         completed: png.len() as u64,
         total: Some(png.len() as u64),
     });
 
-    let file_name = request.file_name.clone();
-    let plan = WritePlan::new(
-        &request.destination,
-        crate::output::DestinationKind::File,
-        request.policy,
-        vec![PlannedOutput {
-            path: file_name.clone(),
-            size: png.len() as u64,
-            sha256: amiga_core::sha256(&png),
-        }],
-        Vec::new(),
-    );
-    let pin = SourcePin {
-        size: image.source.size,
-        sha256: image.source.sha256.clone(),
-    };
-    let result = |plan: WritePlan, committed| {
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "export",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
+        kind: DestinationKind::File,
+        policy: request.policy,
+        files: vec![(request.file_name.clone(), png)],
+    }
+    .write(diagnostics, |plan| {
+        serde_json::json!({
+            "format_version": 1,
+            "source": { "size": image.source.size, "sha256": image.source.sha256 },
+            "width": image.width,
+            "height": image.height,
+            "planes": image.planes,
+            "palette": palette,
+            "files": file_digests(plan),
+        })
+    })?;
+    // Unlike the other single-file exports, a refused write is reported as a
+    // conflict and without the plan.
+    if status == Status::Error {
+        return Ok((Status::Conflict, None));
+    }
+    Ok((
+        status,
         Some(OperationResult::GraphicsBitmapExport(BitmapExportResult {
-            source: pin.clone(),
+            source: image.source,
             width: image.width,
             height: image.height,
-            palette: palette.clone(),
+            palette,
             plan,
             committed,
-        }))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this export, \
-                 which now has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(plan, false));
-    }
-
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
-        "format_version": 1,
-        "source": { "size": pin.size, "sha256": pin.sha256 },
-        "width": image.width,
-        "height": image.height,
-        "planes": image.planes,
-        "palette": palette,
-        "files": [{ "path": file_name, "sha256": amiga_core::sha256(&png) }],
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::GraphicsEncodeFailed,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let write_plan = match amiga_core::ExtractionPlan::new(
-        vec![amiga_core::PlannedFile {
-            path: std::path::PathBuf::from(&file_name),
-            bytes: png,
-        }],
-        Vec::new(),
-    ) {
-        Ok(plan) => plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    // A single named file into a directory this toolkit does not own: the policy
-    // governs that file and its manifest, and nothing else in the directory is
-    // read, written, or removed. Owning the directory — which is what `commit`
-    // does — would refuse an ordinary output path for existing, and make
-    // `create_only` mean "only into an empty folder".
-    match write_plan.commit_file(
-        &destination.join(&request.file_name),
-        request.policy.permits_replacement(),
-        &manifest,
-    ) {
-        Ok(_) => outcome(Status::Success, diagnostics, result(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Conflict, diagnostics, None)
-        }
-    }
+        })),
+    ))
 }
 
 /// An evenly spaced gray ramp over `count` entries, as RGB4.

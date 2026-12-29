@@ -25,16 +25,16 @@ use std::path::Path;
 
 use serde_json::json;
 
+use super::Answer;
+use super::export::withheld;
+use super::project::open_project;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedMode, NormalizedProjectExtract};
 use crate::output::{DestinationKind, PlannedOutput, WritePlan};
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{
-    CarrierReport, ExtractedObject, OperationOutcome, OperationResult, ProjectExtractResult,
-};
+use crate::response::{CarrierReport, ExtractedObject, OperationResult, ProjectExtractResult};
 
 /// One member recovered from a carrier, with everything the object needs.
 struct Recovered {
@@ -50,51 +50,10 @@ pub(crate) fn run(
     request: &NormalizedProjectExtract,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::ProjectExtract,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    let fail = |code, message: String, diagnostics: &mut Vec<Diagnostic>| {
-        diagnostics.push(Diagnostic::error(code, message));
-        diagnostics.clone()
-    };
-
-    let Some(root) = context
-        .resolver()
-        .root()
-        .map(|root| root.join(request.project.path.as_str()))
-    else {
-        return outcome(
-            Status::Error,
-            fail(
-                DiagnosticCode::ProjectUnreadable,
-                "this context serves no directory, so no project can be located".to_owned(),
-                &mut diagnostics,
-            ),
-            None,
-        );
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::ProjectUnreadable,
-                    error.to_string(),
-                    &mut diagnostics,
-                ),
-                None,
-            );
-        }
-    };
+) -> Answer {
+    let (root, loaded) = open_project(context, &request.project)?;
 
     let (bindings, binding_diagnostics) = crate::local::load_bindings(&root);
     diagnostics.extend(binding_diagnostics);
@@ -153,38 +112,25 @@ pub(crate) fn run(
             .as_deref()
             .is_some_and(|pinned| pinned != actual)
         {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::ProjectContradicted,
-                    format!(
-                        "{} is {actual} on disk, not the {} the project pins; \
-                         extraction would describe bytes nobody registered",
-                        source.id,
-                        source.sha256.clone().unwrap_or_default()
-                    ),
-                    &mut diagnostics,
+            return Err(Diagnostic::error(
+                DiagnosticCode::ProjectContradicted,
+                format!(
+                    "{} is {actual} on disk, not the {} the project pins; \
+                     extraction would describe bytes nobody registered",
+                    source.id,
+                    source.sha256.clone().unwrap_or_default()
                 ),
-                None,
-            );
+            ));
         }
 
-        let (report, members) = match take_apart(
+        let (report, members) = take_apart(
             source,
             &bytes,
             limits
                 .maximum_total_recovered_bytes()
                 .saturating_sub(recovered_bytes),
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                return outcome(
-                    Status::Error,
-                    fail(DiagnosticCode::LimitExceeded, error, &mut diagnostics),
-                    None,
-                );
-            }
-        };
+        )
+        .map_err(|error| Diagnostic::error(DiagnosticCode::LimitExceeded, error))?;
         for member in &members {
             recovered_bytes = recovered_bytes.saturating_add(member.bytes.len() as u64);
         }
@@ -192,34 +138,24 @@ pub(crate) fn run(
         recovered.extend(members);
 
         if recovered.len() > limits.maximum_objects() {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::LimitExceeded,
-                    format!(
-                        "the carriers hold more than {} members; extraction refuses the whole \
-                         plan rather than covering part of it",
-                        limits.maximum_objects()
-                    ),
-                    &mut diagnostics,
+            return Err(Diagnostic::error(
+                DiagnosticCode::LimitExceeded,
+                format!(
+                    "the carriers hold more than {} members; extraction refuses the whole \
+                     plan rather than covering part of it",
+                    limits.maximum_objects()
                 ),
-                None,
-            );
+            ));
         }
         if recovered_bytes > limits.maximum_total_recovered_bytes() {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::LimitExceeded,
-                    format!(
-                        "the carriers recover more than {} bytes; extraction refuses the whole \
-                         plan rather than truncating it",
-                        limits.maximum_total_recovered_bytes()
-                    ),
-                    &mut diagnostics,
+            return Err(Diagnostic::error(
+                DiagnosticCode::LimitExceeded,
+                format!(
+                    "the carriers recover more than {} bytes; extraction refuses the whole \
+                     plan rather than truncating it",
+                    limits.maximum_total_recovered_bytes()
                 ),
-                None,
-            );
+            ));
         }
     }
 
@@ -238,40 +174,22 @@ pub(crate) fn run(
     let mut paths = BTreeSet::new();
     for member in &recovered {
         if !ids.insert(member.id.as_str()) {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::OutputDestinationRefused,
-                    format!("two recovered members claim the id {:?}", member.id),
-                    &mut diagnostics,
-                ),
-                None,
-            );
+            return Err(Diagnostic::error(
+                DiagnosticCode::OutputDestinationRefused,
+                format!("two recovered members claim the id {:?}", member.id),
+            ));
         }
         if !paths.insert(member.path.as_str()) {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::OutputDestinationRefused,
-                    format!("two recovered members claim the path {:?}", member.path),
-                    &mut diagnostics,
-                ),
-                None,
-            );
+            return Err(Diagnostic::error(
+                DiagnosticCode::OutputDestinationRefused,
+                format!("two recovered members claim the path {:?}", member.path),
+            ));
         }
     }
 
     let sources_path = loaded.project.root.documents.sources.clone();
-    let updated = match rewrite_sources(&root, &sources_path, &recovered) {
-        Ok(updated) => updated,
-        Err(reason) => {
-            return outcome(
-                Status::Error,
-                fail(DiagnosticCode::ProjectUnreadable, reason, &mut diagnostics),
-                None,
-            );
-        }
-    };
+    let updated = rewrite_sources(&root, &sources_path, &recovered)
+        .map_err(|reason| Diagnostic::error(DiagnosticCode::ProjectUnreadable, reason))?;
 
     let mut files: Vec<(String, Vec<u8>)> = recovered
         .iter()
@@ -283,18 +201,13 @@ pub(crate) fn run(
     // it was given, not into an adapter's output root, so the destination names
     // the project for the reviewer's benefit.
     let Some(label) = destination_label(request.project.path.as_str()) else {
-        return outcome(
-            Status::Error,
-            fail(
-                DiagnosticCode::RequestSourceNameInvalid,
-                format!(
-                    "{:?} has no last component a write plan can name",
-                    request.project.path.as_str()
-                ),
-                &mut diagnostics,
+        return Err(Diagnostic::error(
+            DiagnosticCode::RequestSourceNameInvalid,
+            format!(
+                "{:?} has no last component a write plan can name",
+                request.project.path.as_str()
             ),
-            None,
-        );
+        ));
     };
     let plan = WritePlan::new(
         &label,
@@ -302,11 +215,7 @@ pub(crate) fn run(
         crate::output::OutputPolicy::ReplaceMatchingProvenance,
         files
             .iter()
-            .map(|(path, bytes)| PlannedOutput {
-                path: path.clone(),
-                size: bytes.len() as u64,
-                sha256: amiga_core::sha256(bytes),
-            })
+            .map(|(path, bytes)| PlannedOutput::new(path.clone(), bytes))
             .collect(),
         Vec::new(),
     );
@@ -333,48 +242,19 @@ pub(crate) fn run(
         }))
     };
 
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(false, Vec::new()));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            return outcome(
-                Status::Error,
-                fail(
-                    DiagnosticCode::RequestExecutionModeUnsupported,
-                    "`project.extract` writes; ask for `prepare` or `commit_reviewed`".to_owned(),
-                    &mut diagnostics,
-                ),
-                None,
-            );
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this extraction, which now \
-                 has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(false, Vec::new()));
+    if let Some(status) = withheld(&plan, mode, "extraction", diagnostics)? {
+        return Ok((status, result(false, Vec::new())));
     }
 
     match commit(&root, &files, &sources_path) {
-        Ok(written) => outcome(Status::Success, diagnostics, result(true, written)),
-        Err(reason) => outcome(
-            Status::Conflict,
-            fail(
+        Ok(written) => Ok((Status::Success, result(true, written))),
+        Err(reason) => {
+            diagnostics.push(Diagnostic::error(
                 DiagnosticCode::OutputDestinationRefused,
                 reason,
-                &mut diagnostics,
-            ),
-            None,
-        ),
+            ));
+            Ok((Status::Conflict, None))
+        }
     }
 }
 

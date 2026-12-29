@@ -1950,6 +1950,42 @@ fn pop_return(regs: &mut Registers, bus: &(impl Bus + ?Sized)) -> Result<(), Fau
     Ok(())
 }
 
+/// Set every register but the program counter to what `options` starts with.
+fn seed_registers(regs: &mut Registers, bus: &mut impl Bus, options: &RunOptions) {
+    match options.resume {
+        // Continuing a machine an earlier run left. The whole file is restored
+        // and nothing is pushed: the frame that run left is still on the stack,
+        // and a second return marker under it would make the routine appear to
+        // return one level too early.
+        Some(file) => {
+            for (register, value) in regs.d.iter_mut().zip(file.d) {
+                *register = Wrapping(value);
+            }
+            for (register, value) in regs.a.iter_mut().zip(file.a) {
+                *register = Wrapping(value);
+            }
+            regs.usp = Wrapping(file.usp);
+            regs.ssp = Wrapping(file.ssp);
+            regs.sr = file.sr.into();
+        }
+        None => {
+            for (register, value) in regs.d.iter_mut().zip(options.data) {
+                *register = Wrapping(value);
+            }
+            for (register, value) in regs.a.iter_mut().zip(options.address) {
+                *register = Wrapping(value);
+            }
+
+            // Push the return marker so the top-level RTS pops it; a failed push
+            // (stack out of range) simply means the first RTS faults instead,
+            // which is reported.
+            let stack_pointer = options.stack_pointer.wrapping_sub(4);
+            bus.seed_long(stack_pointer, options.return_marker);
+            regs.ssp = Wrapping(stack_pointer);
+        }
+    }
+}
+
 /// Execute from `entry` over `memory`, seeded and bounded by `options`.
 ///
 /// The return marker is pushed onto the seeded stack, then registers and the
@@ -1973,38 +2009,7 @@ pub fn run_with_host<B: Bus>(
     options: &RunOptions,
 ) -> Execution {
     let mut cpu = M68000::<Mc68000>::new_no_reset();
-    match options.resume {
-        // Continuing a machine an earlier run left. The whole file is restored
-        // and nothing is pushed: the frame that run left is still on the stack,
-        // and a second return marker under it would make the routine appear to
-        // return one level too early.
-        Some(file) => {
-            for (register, value) in cpu.regs.d.iter_mut().zip(file.d) {
-                *register = Wrapping(value);
-            }
-            for (register, value) in cpu.regs.a.iter_mut().zip(file.a) {
-                *register = Wrapping(value);
-            }
-            cpu.regs.usp = Wrapping(file.usp);
-            cpu.regs.ssp = Wrapping(file.ssp);
-            cpu.regs.sr = file.sr.into();
-        }
-        None => {
-            for (register, value) in cpu.regs.d.iter_mut().zip(options.data) {
-                *register = Wrapping(value);
-            }
-            for (register, value) in cpu.regs.a.iter_mut().zip(options.address) {
-                *register = Wrapping(value);
-            }
-
-            // Push the return marker so the top-level RTS pops it; a failed push
-            // (stack out of range) simply means the first RTS faults instead,
-            // which is reported.
-            let stack_pointer = options.stack_pointer.wrapping_sub(4);
-            bus.seed_long(stack_pointer, options.return_marker);
-            cpu.regs.ssp = Wrapping(stack_pointer);
-        }
-    }
+    seed_registers(&mut cpu.regs, bus, options);
     cpu.regs.pc = Wrapping(entry);
 
     let mut steps = Vec::new();

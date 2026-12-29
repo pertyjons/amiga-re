@@ -18,53 +18,26 @@
 //! the kind travels with it, because the two are not interchangeable and a
 //! consumer that mixed them would compare an address against an offset.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedAddressReferences;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    AddressReferencesResult, CodeReference, HunkRelocation, OperationOutcome, OperationResult,
-    ReferenceKind, SourcePin,
+    AddressReferencesResult, CodeReference, HunkRelocation, OperationResult, ReferenceKind,
+    SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedAddressReferences,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisAddressReferences,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let hunk = match super::code::locate(source.bytes(), request.hunk, &request.entries) {
-        Ok(hunk) => hunk,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let hunk = super::code::locate(source.bytes(), request.hunk, &request.entries)?;
     let analysis = hunk.analyze(&request.entries, request.origin);
     let found = amiga_disasm::references(&analysis);
     events.emit(OperationEvent::Progress {
@@ -110,10 +83,7 @@ pub(crate) fn run(
     }
 
     let result = AddressReferencesResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         target: request.target,
         origin: request.origin,
@@ -157,9 +127,8 @@ pub(crate) fn run(
         relocation_total: relocation_total as u64,
         relocations_truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisAddressReferences(result)),
-    )
+    ))
 }

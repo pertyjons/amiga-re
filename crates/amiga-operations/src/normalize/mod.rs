@@ -677,13 +677,10 @@ pub fn normalize(
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        "approved_plan_sha256 must be a lowercase 64-character hex digest",
-                    )
-                    .at("$.execution.mode.approved_plan_sha256"),
-                ]);
+                return Err(out_of_range(
+                    "$.execution.mode.approved_plan_sha256",
+                    "approved_plan_sha256 must be a lowercase 64-character hex digest",
+                ));
             }
             NormalizedMode::CommitReviewed {
                 approved_plan_sha256: approved_plan_sha256.clone(),
@@ -945,8 +942,22 @@ pub fn normalize(
     })
 }
 
+/// Validate the name of an output root.
+fn normalize_destination(destination: &str) -> Result<DestinationName, Vec<Diagnostic>> {
+    DestinationName::parse(destination).map_err(|error| {
+        vec![
+            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
+                .at("$.request.arguments.destination"),
+        ]
+    })
+}
+
 /// Resolve a `destination` + optional `file_name` into the pair every
 /// single-file export uses.
+///
+/// The file name is a single component under the destination, so it goes through
+/// the same path rules: an export must not be able to write beside its
+/// destination, let alone outside it.
 ///
 /// One place, because the rule is the same everywhere and stating it per
 /// operation is how two exports end up disagreeing about whether a `/` in a
@@ -956,12 +967,7 @@ fn normalize_single_file_destination(
     file_name: Option<&str>,
     default_file_name: &str,
 ) -> Result<(DestinationName, String), Vec<Diagnostic>> {
-    let destination = DestinationName::parse(destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
+    let destination = normalize_destination(destination)?;
     let file_name = file_name.map_or_else(|| default_file_name.to_owned(), ToOwned::to_owned);
     if DestinationName::parse(&file_name).is_err() || file_name.contains('/') {
         return Err(vec![
@@ -973,15 +979,6 @@ fn normalize_single_file_destination(
         ]);
     }
     Ok((destination, file_name))
-}
-
-/// Validate a source locator that is not spelled `source`, reporting against
-/// the argument that actually carries it.
-fn normalize_named_source(
-    locator: &SourceLocator,
-    json_path: &'static str,
-) -> Result<NormalizedSource, Vec<Diagnostic>> {
-    normalize_source_at(locator, json_path)
 }
 
 /// Validate a source locator into a canonical identity.
@@ -1038,85 +1035,33 @@ fn normalize_source_at(
 /// Resolve the input-size bound against the context's own ceiling.
 fn normalize_input_bytes(
     requested: Option<u64>,
-    ceiling: u64,
+    limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<u64, Vec<Diagnostic>> {
-    if requested == Some(0) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "maximum_input_bytes must be at least 1",
-            )
-            .at("$.request.arguments.maximum_input_bytes"),
-        ]);
-    }
-    let effective = EffectiveLimit::resolve(requested, ceiling);
-    if effective.reduced {
-        diagnostics.push(
-            Diagnostic::warning(
-                DiagnosticCode::LimitReduced,
-                format!(
-                    "maximum_input_bytes reduced to the {} bytes this context allows",
-                    effective.value
-                ),
-            )
-            .at("$.request.arguments.maximum_input_bytes"),
-        );
-    }
-    Ok(effective.value)
+    normalize_count(
+        requested,
+        limits.maximum_input_bytes(),
+        "maximum_input_bytes",
+        "bytes",
+        diagnostics,
+    )
 }
 
-/// Resolve a decompressed-output bound against the context's own ceiling.
-fn normalize_output_bytes(
-    requested: Option<u64>,
-    ceiling: u64,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Result<u64, Vec<Diagnostic>> {
-    if requested == Some(0) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "maximum_output_bytes must be at least 1",
-            )
-            .at("$.request.arguments.maximum_output_bytes"),
-        ]);
-    }
-    let effective = EffectiveLimit::resolve(requested, ceiling);
-    if effective.reduced {
-        diagnostics.push(
-            Diagnostic::warning(
-                DiagnosticCode::LimitReduced,
-                format!(
-                    "maximum_output_bytes reduced to the {} bytes this context allows",
-                    effective.value
-                ),
-            )
-            .at("$.request.arguments.maximum_output_bytes"),
-        );
-    }
-    Ok(effective.value)
-}
-
-/// Resolve a result-count bound against the context's own ceiling.
+/// Resolve a result bound against the context's own ceiling.
 ///
 /// `field` names the request argument and `noun` names what is being counted,
-/// so one implementation serves every capped collection without either message
-/// becoming generic enough to be useless.
-fn normalize_count(
-    requested: Option<usize>,
-    ceiling: usize,
+/// so one implementation serves every capped collection and every byte budget
+/// without either message becoming generic enough to be useless.
+fn normalize_count<T: Copy + Ord + From<u8> + std::fmt::Display>(
+    requested: Option<T>,
+    ceiling: T,
     field: &str,
     noun: &str,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<usize, Vec<Diagnostic>> {
-    if requested == Some(0) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("{field} must be at least 1"),
-            )
-            .at(format!("$.request.arguments.{field}")),
-        ]);
+) -> Result<T, Vec<Diagnostic>> {
+    let path = format!("$.request.arguments.{field}");
+    if requested == Some(T::from(0)) {
+        return Err(out_of_range(path, format!("{field} must be at least 1")));
     }
     let effective = EffectiveLimit::resolve(requested, ceiling);
     if effective.reduced {
@@ -1128,10 +1073,15 @@ fn normalize_count(
                     effective.value
                 ),
             )
-            .at(format!("$.request.arguments.{field}")),
+            .at(path),
         );
     }
     Ok(effective.value)
+}
+
+/// The refusal of one argument whose value the operation cannot use.
+fn out_of_range(json_path: impl Into<String>, message: impl Into<String>) -> Vec<Diagnostic> {
+    vec![Diagnostic::error(DiagnosticCode::RequestArgumentOutOfRange, message).at(json_path)]
 }
 
 fn normalize_project(

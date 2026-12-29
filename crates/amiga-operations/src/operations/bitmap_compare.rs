@@ -19,6 +19,8 @@
 
 use std::collections::BTreeMap;
 
+use super::Answer;
+use super::export::{Reviewed, ReviewedExport, file_digests};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
@@ -26,12 +28,12 @@ use crate::normalize::{
     NormalizedBitmapCompare, NormalizedBitmapCompareExport, NormalizedComparedBitmap,
     NormalizedMode,
 };
-use crate::output::{DestinationError, PlannedOutput, WritePlan};
+use crate::output::DestinationKind;
 use crate::protocol::Status;
 use crate::request::OperationName;
 use crate::response::{
     BitmapCompareExportResult, BitmapCompareResult, DifferingRegion, IndexSubstitution,
-    OperationOutcome, OperationResult, PixelBounds, PixelSourceComparison, SourcePin,
+    OperationResult, PixelBounds, PixelSourceComparison, SourcePin,
 };
 
 /// The colour a heatmap paints a differing pixel.
@@ -46,28 +48,14 @@ type Compared = (BitmapCompareResult, Vec<(String, Vec<u8>)>);
 pub(crate) fn run(
     request: &NormalizedBitmapCompare,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::GraphicsBitmapCompare,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match compare(request, context, &mut diagnostics, events, "heatmap.png") {
-        Ok((result, _)) => outcome(
-            Status::Success,
-            diagnostics,
-            Some(OperationResult::GraphicsBitmapCompare(result)),
-        ),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let (comparison, _) = compare(request, context, diagnostics, events, "heatmap.png")?;
+    Ok((
+        Status::Success,
+        Some(OperationResult::GraphicsBitmapCompare(comparison)),
+    ))
 }
 
 /// Read both images, compare the cropped rectangle, and render the two images
@@ -355,13 +343,7 @@ fn pixel_sources(
         )
         .at(format!("$.request.arguments.{side}.pixel_sources")));
     }
-    Ok((
-        SourcePin {
-            size: resolved.size(),
-            sha256: resolved.sha256().to_owned(),
-        },
-        bytes.to_vec(),
-    ))
+    Ok((SourcePin::of(&resolved), bytes.to_vec()))
 }
 
 /// One image's palette indices, one byte per pixel.
@@ -377,10 +359,7 @@ fn indices(
     let resolved = context
         .resolve_source(&bitmap.source, maximum_input_bytes)
         .map_err(|error| Diagnostic::error(DiagnosticCode::SourceUnreadable, error.to_string()))?;
-    let pin = SourcePin {
-        size: resolved.size(),
-        sha256: resolved.sha256().to_owned(),
-    };
+    let pin = SourcePin::of(&resolved);
     let bytes = resolved.bytes().get(bitmap.offset..).ok_or_else(|| {
         Diagnostic::error(
             DiagnosticCode::GraphicsOffsetOutsideSource,
@@ -613,157 +592,61 @@ pub(crate) fn export(
     request: &NormalizedBitmapCompareExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
+    digest: &str,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::GraphicsBitmapCompareExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let (comparison, images) = match compare(
+    let (comparison, images) = compare(
         &request.compare,
         context,
-        &mut diagnostics,
+        diagnostics,
         events,
         &request.file_name,
-    ) {
-        Ok(compared) => compared,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let files: Vec<PlannedOutput> = images
-        .iter()
-        .map(|(name, bytes)| PlannedOutput {
-            path: name.clone(),
-            size: bytes.len() as u64,
-            sha256: amiga_core::sha256(bytes),
-        })
-        .collect();
-    let plan = WritePlan::new(
-        &request.destination,
-        crate::output::DestinationKind::DirectoryContents,
-        request.policy,
-        files,
-        Vec::new(),
-    );
-    let result = |plan: WritePlan, committed| {
-        Some(OperationResult::GraphicsBitmapCompareExport(
-            BitmapCompareExportResult {
-                comparison: comparison.clone(),
-                plan,
-                committed,
-            },
-        ))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this comparison, which \
-                 now has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(plan, false));
-    }
+    )?;
 
     // Both sides pinned, and the findings beside them: a heatmap is only
     // evidence next to which two images produced it.
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
-        "format_version": 1,
-        "operation": OperationName::GraphicsBitmapCompareExport.as_str(),
-        "a": { "size": comparison.a.size, "sha256": comparison.a.sha256 },
-        "b": { "size": comparison.b.size, "sha256": comparison.b.sha256 },
-        "compared": comparison.compared,
-        "compared_pixels": comparison.compared_pixels,
-        "masked_pixels": comparison.masked_pixels,
-        "identical": comparison.identical,
-        "colours_identical": comparison.colours_identical,
-        "differing_pixels": comparison.differing_pixels,
-        "differing_bounds": comparison.differing_bounds,
-        "normalized_request_sha256": digest,
-        "files": plan
-            .files
-            .iter()
-            .map(|file| serde_json::json!({ "path": file.path, "sha256": file.sha256 }))
-            .collect::<Vec<_>>(),
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let staged = images
-        .into_iter()
-        .map(|(name, bytes)| amiga_core::PlannedFile {
-            path: std::path::PathBuf::from(name),
-            bytes,
-        })
-        .collect();
-    let write_plan = match amiga_core::ExtractionPlan::new(staged, Vec::new()) {
-        Ok(write_plan) => write_plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let manifest_name = format!("{}.manifest.json", request.file_name);
-    match write_plan.commit_into(
-        &destination,
-        request.policy.permits_replacement(),
-        &manifest_name,
-        &manifest,
-    ) {
-        Ok(_) => outcome(Status::Success, diagnostics, result(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Error, diagnostics, result(plan, false))
-        }
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "comparison",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
+        kind: DestinationKind::DirectoryContents,
+        policy: request.policy,
+        files: images,
     }
+    .write(diagnostics, |plan| {
+        serde_json::json!({
+            "format_version": 1,
+            "operation": OperationName::GraphicsBitmapCompareExport.as_str(),
+            "a": { "size": comparison.a.size, "sha256": comparison.a.sha256 },
+            "b": { "size": comparison.b.size, "sha256": comparison.b.sha256 },
+            "compared": comparison.compared,
+            "compared_pixels": comparison.compared_pixels,
+            "masked_pixels": comparison.masked_pixels,
+            "identical": comparison.identical,
+            "colours_identical": comparison.colours_identical,
+            "differing_pixels": comparison.differing_pixels,
+            "differing_bounds": comparison.differing_bounds,
+            "normalized_request_sha256": digest,
+            "files": file_digests(plan),
+        })
+    })?;
+    Ok((
+        status,
+        Some(OperationResult::GraphicsBitmapCompareExport(
+            BitmapCompareExportResult {
+                comparison,
+                plan,
+                committed,
+            },
+        )),
+    ))
 }

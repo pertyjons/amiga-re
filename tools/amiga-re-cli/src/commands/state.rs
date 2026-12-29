@@ -22,19 +22,11 @@ pub(crate) fn state_snapshot(
     maximum_fields: Option<usize>,
 ) -> Result<()> {
     let mut out = Document::new();
-    let cwd = std::env::current_dir().context("failed to read the current directory")?;
-    let project = amiga_project::discover(&cwd).with_context(|| {
-        format!(
-            "no {} found in {} or its parents",
-            amiga_project::load::ROOT_FILE_NAME,
-            cwd.display()
-        )
-    })?;
-    let (base, name) = split_project_root(&project)?;
+    let project = HostProject::locate(None)?;
 
     let mut regions = Vec::with_capacity(memory.len());
     for spec in memory {
-        regions.push(parse_region(spec, &base)?);
+        regions.push(parse_region(spec, &project.base)?);
     }
     let mut arguments = amiga_operations::StateSnapshotArguments::new(regions);
     arguments.image = image.map(ToOwned::to_owned);
@@ -60,15 +52,12 @@ pub(crate) fn state_snapshot(
         });
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let mut envelope = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::AnalysisStateSnapshot(arguments),
-    );
-    envelope.project = Some(amiga_operations::ProjectLocator::Path { path: name });
-    let outcome = amiga_operations::Router::execute(&envelope, &context);
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to snapshot the state of {}", project.display()))?;
+    let outcome = project
+        .execute(
+            amiga_operations::ExecutionMode::Read,
+            amiga_operations::OperationRequestDocument::AnalysisStateSnapshot(arguments),
+        )
+        .with_context(|| format!("failed to snapshot the state of {}", project.root.display()))?;
     let snapshot = outcome
         .analysis_state_snapshot()
         .context("the snapshot operation returned no result")?;
@@ -94,40 +83,16 @@ pub(crate) fn state_compare(
     json: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    // One root, for the reason `compare` gives for records: the resolver has
-    // one, and a comparison missing one of its sides would answer a question
-    // nobody asked.
-    let mut base: Option<PathBuf> = None;
-    let mut names = Vec::with_capacity(snapshots.len());
-    for snapshot in snapshots {
-        let resolved = resolve_media_path(snapshot)?;
-        let (root, name) = amiga_operations::split_host_path(&resolved)
-            .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-        match &base {
-            None => base = Some(root),
-            Some(first) if *first == root => {}
-            Some(first) => bail!(
-                "every snapshot must live in one directory; {} is in {} but the first is in {}",
-                resolved.display(),
-                root.display(),
-                first.display()
-            ),
-        }
-        names.push(name.as_str().to_owned());
-    }
-    let base = base.context("no snapshots to compare")?;
+    let (base, names) = split_compared_sources(snapshots, "snapshot")?;
 
     let mut arguments = amiga_operations::StateCompareArguments::of(names);
     arguments.maximum_differences = maximum_differences;
     let sources = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AnalysisStateCompare(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).context("failed to compare the snapshots")?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AnalysisStateCompare(arguments),
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .context("failed to compare the snapshots")?;
     let result = outcome
         .analysis_state_compare()
         .context("the comparison returned no result")?;
@@ -140,14 +105,11 @@ pub(crate) fn state_compare(
     }
 
     for (index, snapshot) in result.snapshots.iter().enumerate() {
-        let short = snapshot
-            .sha256
-            .get(..16)
-            .unwrap_or(snapshot.sha256.as_str());
         row!(
             out,
-            "[{index}] {} ({short}) — {} field(s) of {}",
+            "[{index}] {} ({}) — {} field(s) of {}",
             snapshot.name,
+            short_digest(&snapshot.sha256),
             snapshot.fields_total,
             snapshot.image_id,
         );
@@ -208,8 +170,7 @@ fn parse_region(spec: &str, base: &Path) -> Result<amiga_operations::StateRegion
     let (address, rest) = spec
         .split_once('=')
         .with_context(|| format!("--memory expects ADDR=FILE[@SHA256], got {spec:?}"))?;
-    let address = amiga_core::parse_u32(address.trim())
-        .map_err(|message| anyhow::anyhow!("--memory address: {message}"))?;
+    let address = parse_number(address.trim(), "--memory address")?;
     let (path, sha256) = match rest.split_once('@') {
         Some((path, digest)) => (path, Some(digest.trim().to_ascii_lowercase())),
         None => (rest, None),
@@ -221,8 +182,7 @@ fn parse_region(spec: &str, base: &Path) -> Result<amiga_operations::StateRegion
     let resolved = resolved
         .canonicalize()
         .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let (root, name) = split_source(&resolved)?;
     // Named against the root that serves the project, so one request can name
     // both. A file elsewhere is refused rather than resolved against a root it
     // is not under.
@@ -238,26 +198,4 @@ fn parse_region(spec: &str, base: &Path) -> Result<amiga_operations::StateRegion
     let mut region = amiga_operations::StateRegion::new(address, name.as_str());
     region.sha256 = sha256;
     Ok(region)
-}
-
-/// The directory that serves a project, and the identity a request names it by.
-fn split_project_root(project: &Path) -> Result<(PathBuf, String)> {
-    let directory = if project.is_dir() {
-        project.to_path_buf()
-    } else {
-        project.parent().unwrap_or(Path::new(".")).to_path_buf()
-    };
-    let canonical = directory
-        .canonicalize()
-        .with_context(|| format!("{} is not a readable directory", directory.display()))?;
-    let name = canonical
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("the project directory has no usable name")?
-        .to_owned();
-    let base = canonical
-        .parent()
-        .context("the project directory has no parent to serve it")?
-        .to_path_buf();
-    Ok((base, name))
 }

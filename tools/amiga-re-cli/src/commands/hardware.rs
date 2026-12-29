@@ -5,7 +5,7 @@ use super::*;
 /// Report plausible Copper lists, from `hardware.copper.scan`.
 pub(crate) fn copper_scan(path: &Path) -> Result<()> {
     let mut out = Document::new();
-    let (outcome, resolved) = route(
+    let outcome = route(
         path,
         |name| {
             amiga_operations::OperationRequestDocument::HardwareCopperScan(
@@ -17,7 +17,6 @@ pub(crate) fn copper_scan(path: &Path) -> Result<()> {
     let scan = outcome
         .hardware_copper_scan()
         .context("the Copper scan returned no result")?;
-    let _ = resolved;
     row!(
         out,
         "Found {} Copper list(s) in {}",
@@ -57,18 +56,10 @@ fn route(
     path: &Path,
     build: impl FnOnce(&str) -> amiga_operations::OperationRequestDocument,
     what: &str,
-) -> Result<(amiga_operations::OperationOutcome, PathBuf)> {
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(build(name.as_str())),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to {what} {}", resolved.display()))?;
-    Ok((outcome, resolved))
+) -> Result<amiga_operations::OperationOutcome> {
+    let source = HostSource::resolve(path)?;
+    execute(build(source.name()), &source.context())
+        .with_context(|| format!("failed to {what} {}", source.path.display()))
 }
 
 /// Decode a Copper stream, from `hardware.copper.decode`.
@@ -78,7 +69,7 @@ fn route(
 /// *names* come from the operation, because a name is hardware knowledge.
 pub(crate) fn copper_decode(path: &Path, offset: u32) -> Result<()> {
     let mut out = Document::new();
-    let (outcome, _) = route(
+    let outcome = route(
         path,
         |name| {
             amiga_operations::OperationRequestDocument::HardwareCopperDecode(
@@ -224,16 +215,14 @@ pub(crate) fn copper_patch_xref(
     }
     let naming = Naming::resolve(config_override, target)?;
     let resolved = resolve_media_path(&target.executable)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let (root, name) = split_source(&resolved)?;
     // A template in another file has to resolve under the same root, which is
     // what `--copper-file` beside the executable has always meant in practice.
     let template_name = match copper_file {
         None => None,
         Some(path) => {
             let template = resolve_media_path(path)?;
-            let (template_root, template_name) = amiga_operations::split_host_path(&template)
-                .with_context(|| format!("{} does not name a readable file", template.display()))?;
+            let (template_root, template_name) = split_source(&template)?;
             if template_root != root {
                 bail!(
                     "{} and {} must sit in one directory for a single request to name both",
@@ -263,15 +252,11 @@ pub(crate) fn copper_patch_xref(
     }
 
     let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::HardwareCopperReferences(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to cross-reference {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::HardwareCopperReferences(arguments),
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .with_context(|| format!("failed to cross-reference {}", resolved.display()))?;
     let references = outcome
         .hardware_copper_references()
         .context("the Copper cross-reference returned no result")?;
@@ -394,16 +379,13 @@ pub(crate) fn hardware_register_label(offset: u16) -> String {
 pub(crate) fn hw_registers() -> Result<()> {
     let mut out = Document::new();
     let sources = amiga_operations::FilesystemSourceResolver::new(".");
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::HardwareRegisterList(
-                amiga_operations::HardwareRegisterListArguments::new(),
-            ),
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::HardwareRegisterList(
+            amiga_operations::HardwareRegisterListArguments::new(),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome).context("failed to list the custom-chip registers")?;
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .context("failed to list the custom-chip registers")?;
     let list = outcome
         .hardware_register_list()
         .context("the register listing returned no result")?;
@@ -428,26 +410,19 @@ pub(crate) fn hw_xref(
 ) -> Result<()> {
     let mut out = Document::new();
     let naming = Naming::resolve(config_override, target)?;
-    let resolved = resolve_media_path(&target.executable)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let mut arguments = amiga_operations::RegisterReferencesArguments::new(name.as_str())
+    let source = HostSource::resolve(&target.executable)?;
+    let mut arguments = amiga_operations::RegisterReferencesArguments::new(source.name())
         .in_hunk(target.hunk)
         .from_entries(entry_offsets(naming.base, &target.entry)?);
     if let Some(base) = naming.base {
         arguments = arguments.mapped_at(base.origin);
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::HardwareRegisterReferences(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to cross-reference {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::HardwareRegisterReferences(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to cross-reference {}", source.path.display()))?;
     let references = outcome
         .hardware_register_references()
         .context("the register cross-reference returned no result")?;
@@ -484,7 +459,6 @@ pub(crate) fn hw_xref(
     Ok(())
 }
 
-/// A short label for how an operand is accessed.
 /// The direction column for an operation's access kind.
 pub(crate) const fn operation_access_kind_str(
     kind: amiga_operations::GlobalAccessKind,
@@ -498,6 +472,7 @@ pub(crate) const fn operation_access_kind_str(
     }
 }
 
+/// A short label for how an operand is accessed.
 pub(crate) fn access_kind_str(kind: amiga_disasm::AccessKind) -> &'static str {
     match kind {
         amiga_disasm::AccessKind::Read => "read",
@@ -592,12 +567,11 @@ pub(crate) fn bitmap_render(
     // the `--from-copper` lookup, and the address-map translation. The region
     // bounds, the decode, the PNG, and the reviewed write are the operation's, so
     // they are no longer recomputed here to be checked twice and disagree once.
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::at(resolved)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let mut decode =
-        amiga_operations::BitmapDecodeArguments::new(source_name.as_str(), width, height, planes);
+        amiga_operations::BitmapDecodeArguments::new(source.name(), width, height, planes);
     decode.offset = Some(offset);
     decode.plane_order = Some(order);
 
@@ -618,19 +592,13 @@ pub(crate) fn bitmap_render(
         arguments = arguments.with_palette(palette_words.to_vec());
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::GraphicsBitmapExport(arguments),
         &context,
         "PNG export",
-        |outcome| {
-            outcome
-                .graphics_bitmap_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.graphics_bitmap_export()?.plan),
     )?;
     let export = committed
         .graphics_bitmap_export()
@@ -638,13 +606,7 @@ pub(crate) fn bitmap_render(
     row!(
         out,
         "Rendered {width}x{height} {planes}-plane bitmap to {}",
-        export
-            .plan
-            .files
-            .iter()
-            .map(|file| file.path.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        written_paths(&export.plan)
     );
     out.print()?;
     print_warnings(&committed);
@@ -760,13 +722,11 @@ pub(crate) fn bitmap_glyphs(
         .or_else(|| bitmap.map(|bitmap| bitmap.planes))
         .unwrap_or(1);
 
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let mut decode = amiga_operations::BitmapDecodeArguments::new(
-        source_name.as_str(),
+        source.name(),
         glyph_width,
         glyph_height,
         planes,
@@ -792,19 +752,13 @@ pub(crate) fn bitmap_glyphs(
         arguments = arguments.with_palette(palette_words.to_vec());
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::GraphicsBitmapExport(arguments),
         &context,
         "glyph sheet export",
-        |outcome| {
-            outcome
-                .graphics_bitmap_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.graphics_bitmap_export()?.plan),
     )?;
     let export = committed
         .graphics_bitmap_export()
@@ -867,12 +821,11 @@ pub(crate) fn bob_extract(
         .context("bitmap dimensions overflow")?;
     let mask = parse_bob_mask(mask_spec, offset, data_planes_end)?;
 
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::at(resolved)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let mut decode =
-        amiga_operations::BitmapDecodeArguments::new(source_name.as_str(), width, height, planes);
+        amiga_operations::BitmapDecodeArguments::new(source.name(), width, height, planes);
     decode.offset = Some(offset);
     decode.shape = Some(amiga_operations::BitmapShape::Bob);
     decode.plane_order = Some(order);
@@ -888,19 +841,13 @@ pub(crate) fn bob_extract(
         arguments = arguments.with_palette(palette_words.to_vec());
     }
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::GraphicsBitmapExport(arguments),
         &context,
         "BOB export",
-        |outcome| {
-            outcome
-                .graphics_bitmap_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.graphics_bitmap_export()?.plan),
     )?;
     let export = committed
         .graphics_bitmap_export()
@@ -908,13 +855,7 @@ pub(crate) fn bob_extract(
     row!(
         out,
         "Extracted {width}x{height} {planes}-plane BOB to {}",
-        export
-            .plan
-            .files
-            .iter()
-            .map(|file| file.path.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+        written_paths(&export.plan)
     );
     out.print()?;
     print_warnings(&committed);
@@ -981,17 +922,14 @@ fn parse_bob_mask(
         }),
         _ => {
             if let Some(file_offset) = spec.strip_prefix("separate:") {
-                let file_offset = usize::try_from(
-                    amiga_core::parse_u32(file_offset.trim())
-                        .map_err(|message| anyhow::anyhow!("--mask separate offset: {message}"))?,
-                )?;
+                let file_offset =
+                    usize::try_from(parse_number(file_offset.trim(), "--mask separate offset")?)?;
                 let offset = file_offset
                     .checked_sub(data_offset)
                     .context("--mask separate offset is before the bitplane data offset")?;
                 Ok(amiga_hw::BobMask::Separate { offset })
             } else if let Some(index) = spec.strip_prefix("color:") {
-                let index = amiga_core::parse_u32(index.trim())
-                    .map_err(|message| anyhow::anyhow!("--mask color index: {message}"))?;
+                let index = parse_number(index.trim(), "--mask color index")?;
                 let index = u8::try_from(index).context("--mask color index must be 0-255")?;
                 Ok(amiga_hw::BobMask::ColorKey { index })
             } else {
@@ -1003,8 +941,6 @@ fn parse_bob_mask(
     }
 }
 
-/// Encode a decoded BOB as an indexed PNG. When the mask cuts any pixel, a spare
-/// palette index (one beyond the image's colors) is reserved as fully
 /// Parse a `WxH` dimension string (e.g. `8x8`).
 pub(crate) fn parse_dimensions(spec: &str) -> Result<(usize, usize)> {
     let (width, height) = spec
@@ -1021,8 +957,6 @@ pub(crate) fn parse_dimensions(spec: &str) -> Result<(usize, usize)> {
     Ok((width, height))
 }
 
-/// Merge consecutive entropy blocks of the same class into ranges and print
-/// each with its average entropy.
 /// The short label for a block's class. A rendering choice, so it is here and
 /// not in the operation, which names the class itself.
 const fn class_label(class: amiga_operations::RegionClass) -> &'static str {
@@ -1033,6 +967,8 @@ const fn class_label(class: amiga_operations::RegionClass) -> &'static str {
     }
 }
 
+/// Merge consecutive entropy blocks of the same class into ranges and print
+/// each with its average entropy.
 pub(crate) fn print_entropy_map(out: &mut Document, blocks: &[amiga_operations::EntropyBlock]) {
     row!(out, "Entropy map ({} block(s)):", blocks.len());
     let mut index = 0;
@@ -1073,7 +1009,7 @@ pub(crate) fn bitmap_detect(
     top: usize,
 ) -> Result<()> {
     let mut out = Document::new();
-    let (outcome, _) = route(
+    let outcome = route(
         path,
         |name| {
             amiga_operations::OperationRequestDocument::GraphicsBitmapDetect(
@@ -1154,7 +1090,7 @@ pub(crate) fn preview_colors(colors: &[u16], limit: usize) -> String {
 /// Report candidate palette tables, from `graphics.palette.scan`.
 pub(crate) fn palette_scan(path: &Path, min: usize) -> Result<()> {
     let mut out = Document::new();
-    let (outcome, _) = route(
+    let outcome = route(
         path,
         |name| {
             amiga_operations::OperationRequestDocument::GraphicsPaletteScan(
@@ -1202,14 +1138,12 @@ pub(crate) fn palette_export(
     force: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let arguments = amiga_operations::PaletteExportArguments::new(
         amiga_operations::PaletteArguments::new(
-            source_name.as_str(),
+            source.name(),
             usize::try_from(count).context("colour count too large")?,
         )
         .at_offset(offset as usize),
@@ -1219,19 +1153,13 @@ pub(crate) fn palette_export(
     .with_swatches(block, columns)
     .with_policy(output_policy(force));
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::GraphicsPaletteExport(arguments),
         &context,
         "palette export",
-        |outcome| {
-            outcome
-                .graphics_palette_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.graphics_palette_export()?.plan),
     )?;
     let export = committed
         .graphics_palette_export()

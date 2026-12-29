@@ -9,52 +9,25 @@
 //! is in effect; what a routine is *called* comes from a config table or a
 //! project, both of which are a frontend's own.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedCodeCallgraph;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    CallgraphEdge, CallgraphNode, CodeCallgraphResult, OperationOutcome, OperationResult, SourcePin,
+    CallgraphEdge, CallgraphNode, CodeCallgraphResult, OperationResult, SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedCodeCallgraph,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisCodeCallgraph,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let hunk = match super::code::locate(source.bytes(), request.hunk, &request.entries) {
-        Ok(hunk) => hunk,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let hunk = super::code::locate(source.bytes(), request.hunk, &request.entries)?;
     let analysis = hunk.analyze(&request.entries, request.origin);
     let graph = amiga_disasm::callgraph(&analysis);
     events.emit(OperationEvent::Progress {
@@ -80,10 +53,7 @@ pub(crate) fn run(
     let address_of = |offset: u32| request.origin.and_then(|origin| origin.checked_add(offset));
 
     let result = CodeCallgraphResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         origin: request.origin,
         entries: request.entries.clone(),
@@ -113,9 +83,8 @@ pub(crate) fn run(
         edge_total: edge_total as u64,
         edges_truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisCodeCallgraph(result)),
-    )
+    ))
 }

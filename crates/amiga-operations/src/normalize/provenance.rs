@@ -46,7 +46,7 @@ pub(super) fn manifest(
             source: normalize_source(&arguments.source)?,
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -63,7 +63,7 @@ pub(super) fn manifest_export(
         source: normalize_source(&arguments.manifest.source)?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.manifest.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     };

@@ -12,41 +12,25 @@
 //! superset rather than a minimum — the safe direction for evidence, and one the
 //! result says out loud rather than leaving to be assumed.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::BoundedSink;
 use crate::normalize::NormalizedSandboxSlice;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{
-    OperationOutcome, OperationResult, SandboxSliceResult, SliceStepResult, SliceStopResult,
-};
+use crate::response::{OperationResult, SandboxSliceResult, SliceStepResult, SliceStopResult};
 
 pub(crate) fn run(
     request: &NormalizedSandboxSlice,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxSlice,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match slice(request, context, &mut diagnostics, events) {
-        Ok(result) => outcome(
-            Status::Success,
-            diagnostics,
-            Some(OperationResult::EnvSandboxSlice(result)),
-        ),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let result = slice(request, context, diagnostics, events)?;
+    Ok((
+        Status::Success,
+        Some(OperationResult::EnvSandboxSlice(result)),
+    ))
 }
 
 fn slice(

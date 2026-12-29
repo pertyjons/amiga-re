@@ -15,10 +15,9 @@
 
 use m68000::addressing_modes::AddressingMode;
 use m68000::instruction::Operands;
-use m68000::isa::Isa;
 
 use crate::control_flow::ControlFlowAnalysis;
-use crate::globals::{AccessKind, OperandCoverage, for_each_operand_access};
+use crate::globals::{AccessKind, for_each_access};
 
 /// The size of the custom-chip register block, in bytes.
 const CUSTOM_RANGE: u32 = 0x200;
@@ -58,43 +57,34 @@ pub fn register_accesses(analysis: &ControlFlowAnalysis, custom_base: u32) -> Ve
 
     let mut accesses = Vec::new();
     for (site, decoded) in &analysis.instructions {
-        let coverage = for_each_operand_access(
-            Isa::from(decoded.instruction.opcode),
-            decoded.instruction.operands,
-            |mode, _size, kind| {
-                let register = match mode {
-                    // Absolute $DFFxxx, excluding the base itself (offset 0). The
-                    // guard bounds `address - custom_base` to 1..0x200.
-                    AddressingMode::AbsLong(address)
-                        if address > custom_base && address < custom_end =>
-                    {
-                        Some(((address - custom_base) as u16, AccessForm::Absolute))
-                    }
-                    // (d16, An) where An holds the custom base and d16 is a register
-                    // offset (non-negative, within the block).
-                    AddressingMode::Ariwd(register, displacement)
-                        if base_registers.get(usize::from(register)) == Some(&true)
-                            && (0..CUSTOM_RANGE as i16).contains(&displacement) =>
-                    {
-                        Some((displacement as u16, AccessForm::BaseRelative))
-                    }
-                    _ => None,
-                };
-                if let Some((offset, form)) = register {
-                    accesses.push(RegisterAccess {
-                        site: *site,
-                        offset,
-                        form,
-                        kind,
-                    });
+        for_each_access(decoded, |mode, _size, kind| {
+            let register = match mode {
+                // Absolute $DFFxxx, excluding the base itself (offset 0). The
+                // guard bounds `address - custom_base` to 1..0x200.
+                AddressingMode::AbsLong(address)
+                    if address > custom_base && address < custom_end =>
+                {
+                    Some(((address - custom_base) as u16, AccessForm::Absolute))
                 }
-            },
-        );
-        debug_assert_eq!(
-            coverage,
-            OperandCoverage::Complete,
-            "an operand form this classifier does not name contributes no access at all"
-        );
+                // (d16, An) where An holds the custom base and d16 is a register
+                // offset (non-negative, within the block).
+                AddressingMode::Ariwd(register, displacement)
+                    if base_registers.get(usize::from(register)) == Some(&true)
+                        && (0..CUSTOM_RANGE as i16).contains(&displacement) =>
+                {
+                    Some((displacement as u16, AccessForm::BaseRelative))
+                }
+                _ => None,
+            };
+            if let Some((offset, form)) = register {
+                accesses.push(RegisterAccess {
+                    site: *site,
+                    offset,
+                    form,
+                    kind,
+                });
+            }
+        });
     }
     accesses
 }

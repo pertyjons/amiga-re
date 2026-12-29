@@ -17,7 +17,7 @@
 //! produces one canonical form rather than whatever the writer happened to
 //! emit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -361,499 +361,48 @@ impl EditPlan {
         edits: Vec<Edit>,
     ) -> Result<Self, EditError> {
         let scopes: Vec<Scope> = edits.iter().map(Edit::scope).collect();
-        let mut seen = BTreeMap::new();
-        let mut known: BTreeMap<String, String> = BTreeMap::new();
-        // Which annotation is about which, so a removal cannot leave a comment
-        // pointing at nothing.
-        let mut referrers: BTreeMap<String, String> = BTreeMap::new();
-        let annotation_documents: &[String] = if scopes.contains(&Scope::Annotations) {
-            &documents.annotations
-        } else {
-            &[]
-        };
-        for relative in annotation_documents {
-            let (text, value) = read(root, relative)?;
-            seen.insert(relative.clone(), digest(&text));
-            for annotation in value["annotations"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(kind)) =
-                    (annotation["id"].as_str(), annotation["kind"].as_str())
-                {
-                    known.insert(id.to_owned(), kind.to_owned());
-                    // The two ways one annotation names another: a comment's
-                    // entity target, and a variable's owning function. Field
-                    // names rather than a blind string scan, so a comment whose
-                    // *text* mentions an id does not become a false refusal.
-                    for subject in [
-                        annotation["target"]["entity_id"].as_str(),
-                        annotation["function_id"].as_str(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    {
-                        referrers.insert(subject.to_owned(), id.to_owned());
-                    }
-                }
-            }
-        }
-
-        // The resource half, read on the same terms: only when an edit could
-        // change it. `kinds` answers "is that ID a palette", which is what a
-        // reference check needs and what an ID alone cannot say; `produced`
-        // answers "was anything made from it".
-        let mut kinds: BTreeMap<String, String> = BTreeMap::new();
-        let mut resource_referrers: BTreeMap<String, String> = BTreeMap::new();
-        let mut produced: BTreeMap<String, String> = BTreeMap::new();
-        let mut recorded: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let resource_documents: &[String] = if scopes.contains(&Scope::Resources) {
-            &documents.resources
-        } else {
-            &[]
-        };
-        for relative in resource_documents {
-            let (text, value) = read(root, relative)?;
-            seen.insert(relative.clone(), digest(&text));
-            for resource in value["resources"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(kind)) = (resource["id"].as_str(), resource["kind"].as_str())
-                {
-                    kinds.insert(id.to_owned(), kind.to_owned());
-                    // One resource naming another, so removing a palette an
-                    // image reads is a refusal rather than a broken decode.
-                    if let Some(palette) = resource["palette_resource_id"].as_str() {
-                        resource_referrers.insert(palette.to_owned(), id.to_owned());
-                    }
-                }
-            }
-            for artifact in value["artifacts"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(resource)) =
-                    (artifact["id"].as_str(), artifact["resource_id"].as_str())
-                {
-                    produced.insert(resource.to_owned(), id.to_owned());
-                    recorded.insert(id.to_owned());
-                }
-            }
-        }
-
-        // Type documents are read on two different terms. A resource edit reads
-        // them to check a `type_id` and never writes them, so their digests stay
-        // out of its conflict check; a type edit reads *and rewrites* them, so
-        // they are in `seen` and a concurrent write is a conflict.
-        let writes_types = scopes.contains(&Scope::Types);
-        let mut references: BTreeMap<String, String> = BTreeMap::new();
-        // The type ids this project already defines, so a definition cannot
-        // reuse one and a reference cannot dangle.
-        let mut type_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        // One type naming another: a struct's fields, an array's element, a
-        // pointer's pointee, an enum's base, an alias's target.
-        let mut type_referrers: BTreeMap<String, String> = BTreeMap::new();
-        let type_documents: &[String] = if writes_types { &documents.types } else { &[] };
-        if writes_types || scopes.contains(&Scope::Resources) {
-            for relative in &documents.types {
-                let (text, value) = read(root, relative)?;
-                if writes_types {
-                    seen.insert(relative.clone(), digest(&text));
-                }
-                for definition in value["types"].as_array().into_iter().flatten() {
-                    let Some(id) = definition["id"].as_str() else {
-                        continue;
-                    };
-                    references.insert(id.to_owned(), "type".to_owned());
-                    type_ids.insert(id.to_owned());
-                    if writes_types {
-                        for referenced in type_references(definition) {
-                            type_referrers.insert(referenced, id.to_owned());
-                        }
-                    }
-                }
-            }
-        }
-
-        // What reads which type, so removing a type something decodes through
-        // is a refusal rather than a table or a variable that no longer decodes.
-        // Both lists are read without being written, the mirror of the paragraph
-        // above: a type edit rewrites neither, so their digests are not part of
-        // this plan's conflict check.
-        let mut type_readers: BTreeMap<String, String> = BTreeMap::new();
-        if writes_types {
-            for (list, field) in [
-                (&documents.resources, "resources"),
-                (&documents.annotations, "annotations"),
-            ] {
-                for relative in list {
-                    let (_, value) = read(root, relative)?;
-                    for entry in value[field].as_array().into_iter().flatten() {
-                        if let (Some(id), Some(type_id)) =
-                            (entry["id"].as_str(), entry["type_id"].as_str())
-                        {
-                            type_readers.insert(type_id.to_owned(), id.to_owned());
-                        }
-                    }
-                }
-            }
-        }
-
-        // The sources document, read only when an edit can change it. There is
-        // exactly one — the index names it as a string, not a list — so there is
-        // no primary to choose, only whether this plan writes it at all.
-        //
-        // Object IDs are collected beside source IDs because the two share one
-        // namespace in the derivation graph: an object naming its parent looks
-        // one ID up, and a source that reused an object's ID would make that
-        // lookup answer with the wrong thing.
-        let mut source_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        let writes_sources = scopes.contains(&Scope::Sources);
-        if writes_sources {
-            let relative = &documents.sources;
-            let (text, value) = read(root, relative)?;
-            seen.insert(relative.clone(), digest(&text));
-            for list in ["sources", "objects", "source_sets"] {
-                for entry in value[list].as_array().into_iter().flatten() {
-                    if let Some(id) = entry["id"].as_str() {
-                        source_ids.insert(id.to_owned());
-                    }
-                }
-            }
-        }
-
-        if scopes.contains(&Scope::Resources) {
-            for relative in &documents.programs {
-                let (_, value) = read(root, relative)?;
-                for image in value["images"].as_array().into_iter().flatten() {
-                    for map in image["load_maps"].as_array().into_iter().flatten() {
-                        if let Some(id) = map["id"].as_str() {
-                            references.insert(id.to_owned(), "load map".to_owned());
-                        }
-                    }
-                }
-            }
-        }
-
-        // A plan applies as one unit, so a referrer this plan also removes is
-        // not a referrer afterwards. Checking against the documents alone would
-        // refuse "remove the comment and the name it is about", which is exactly
-        // the sequence a person needs.
-        // Likewise for creation: an annotation this plan creates is a valid
-        // subject for a comment in the same plan. Checking only what is on disk
-        // would refuse "classify this region, and say why", which is one
-        // thought, not two.
-        let created: BTreeMap<&str, &str> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::Annotate { id, kind, .. } => Some((id.as_str(), kind.as_str())),
-                Edit::Comment { id, .. } => Some((id.as_str(), "comment")),
-                _ => None,
-            })
-            .collect();
-
-        let removed: BTreeMap<&str, ()> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::Remove { id } => Some((id.as_str(), ())),
-                _ => None,
-            })
-            .collect();
-
-        // The same unit rule for resources: "here is the palette, and here is
-        // the image that reads it" is one thought, so a resource this plan
-        // defines is a valid reference target within it.
-        let defined: BTreeMap<&str, &str> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::DefineResource { resource } | Edit::UpdateResource { resource } => {
-                    Some((resource.id().as_str(), resource.kind()))
-                }
-                _ => None,
-            })
-            .collect();
-        let dropped: BTreeMap<&str, ()> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::RemoveResource { id } => Some((id.as_str(), ())),
-                _ => None,
-            })
-            .collect();
-        // Re-exporting an unchanged resource produces the same key and
-        // therefore the same artifact id, and the export replaces the record in
-        // one plan. Without this the second export of an unedited resource
-        // would refuse itself.
-        let forgotten: BTreeMap<&str, ()> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::RemoveArtifact { id } => Some((id.as_str(), ())),
-                _ => None,
-            })
-            .collect();
-
-        // The same unit rule again, for types. "Here is the record layout, and
-        // here is the table that reads it" is one thought, and a struct's own
-        // fields point at the primitives defined alongside it in the same plan,
-        // so a type this plan defines is a valid reference target within it.
-        let typed: std::collections::BTreeSet<&str> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::DefineType { definition } | Edit::UpdateType { definition } => {
-                    Some(definition.id().as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        let untyped: std::collections::BTreeSet<&str> = edits
-            .iter()
-            .filter_map(|edit| match edit {
-                Edit::RemoveType { id } => Some(id.as_str()),
-                _ => None,
-            })
-            .collect();
-        // "Here is the record layout, and here is the table that decodes
-        // through it" is one plan, so a resource's `type_id` may name a type
-        // this plan defines. Without this the caller would have to write the
-        // types, apply, and only then write the table.
-        for id in &typed {
-            references.insert((*id).to_owned(), "type".to_owned());
-        }
-
+        let existing = Existing::read(root, documents, &scopes)?;
+        let planned = Planned::by(&edits);
         for edit in &edits {
-            match edit {
-                Edit::Rename { id, .. } => match known.get(id) {
-                    None => {
-                        return Err(EditError::UnknownSubject { id: id.clone() });
-                    }
-                    Some(kind) if kind != "function" && kind != "symbol" => {
-                        return Err(EditError::NotRenameable {
-                            id: id.clone(),
-                            kind: kind.clone(),
-                        });
-                    }
-                    Some(_) => {}
-                },
-                Edit::Rebase { id, .. } => {
-                    if !known.contains_key(id) {
-                        return Err(EditError::UnknownSubject { id: id.clone() });
-                    }
-                }
-                Edit::Comment { id, on, .. } => {
-                    if known.contains_key(id) {
-                        return Err(EditError::DuplicateId { id: id.clone() });
-                    }
-                    if !id.starts_with("annotation:") {
-                        return Err(EditError::WrongIdKind {
-                            id: id.clone(),
-                            kind: "comment".to_owned(),
-                            expected: "annotation",
-                        });
-                    }
-                    // Only the entity form has a subject to check. A byte target
-                    // names an object, and whether *that* resolves is the
-                    // validator's question about the project, not this plan's
-                    // about the annotations it is editing.
-                    if let CommentSubject::Entity { entity_id } = on
-                        && !known.contains_key(entity_id)
-                        && !created.contains_key(entity_id.as_str())
-                    {
-                        return Err(EditError::UnknownSubject {
-                            id: entity_id.clone(),
-                        });
-                    }
-                }
-                Edit::Annotate { id, kind, .. } => {
-                    if known.contains_key(id) {
-                        return Err(EditError::DuplicateId { id: id.clone() });
-                    }
-                    let Some(expected) = id_prefix_for(kind) else {
-                        return Err(EditError::UnknownKind { kind: kind.clone() });
-                    };
-                    // Checked where it is written rather than discovered at the
-                    // next load: the ID grammar has its own kind vocabulary, and
-                    // `region:` is not in it however natural it reads.
-                    if !id.starts_with(&format!("{expected}:")) {
-                        return Err(EditError::WrongIdKind {
-                            id: id.clone(),
-                            kind: kind.clone(),
-                            expected,
-                        });
-                    }
-                }
-                Edit::Remove { id } => {
-                    if !known.contains_key(id) {
-                        return Err(EditError::UnknownSubject { id: id.clone() });
-                    }
-                    // Refuse rather than cascade. Cascading would silently
-                    // delete a person's reasoning along with the name it was
-                    // about, which is the more expensive mistake of the two —
-                    // and the one they cannot undo by reading the refusal.
-                    if let Some(referrer) = referrers.get(id)
-                        && !removed.contains_key(referrer.as_str())
-                    {
-                        return Err(EditError::StillReferenced {
-                            id: id.clone(),
-                            referrer: referrer.clone(),
-                        });
-                    }
-                }
-                Edit::DefineResource { resource } => {
-                    if kinds.contains_key(resource.id()) {
-                        return Err(EditError::DuplicateId {
-                            id: resource.id().clone(),
-                        });
-                    }
-                    check_resource(resource, &kinds, &defined, &references)?;
-                }
-                Edit::UpdateResource { resource } => {
-                    if !kinds.contains_key(resource.id()) {
-                        return Err(EditError::UnknownResource {
-                            id: resource.id().clone(),
-                        });
-                    }
-                    check_resource(resource, &kinds, &defined, &references)?;
-                }
-                Edit::RemoveResource { id } => {
-                    if !kinds.contains_key(id) {
-                        return Err(EditError::UnknownResource { id: id.clone() });
-                    }
-                    // Refused, never cascaded, for the same reason a name with
-                    // a comment about it is: the artifact record names a file
-                    // that still exists, and deleting the record would leave
-                    // bytes on disk nothing can explain.
-                    if let Some(artifact) = produced.get(id) {
-                        return Err(EditError::ResourceHasArtifact {
-                            id: id.clone(),
-                            artifact: artifact.clone(),
-                        });
-                    }
-                    if let Some(referrer) = resource_referrers.get(id)
-                        && !dropped.contains_key(referrer.as_str())
-                    {
-                        return Err(EditError::StillReferenced {
-                            id: id.clone(),
-                            referrer: referrer.clone(),
-                        });
-                    }
-                }
-                Edit::RecordArtifact { artifact } => {
-                    if recorded.contains(&artifact.id)
-                        && !forgotten.contains_key(artifact.id.as_str())
-                    {
-                        return Err(EditError::DuplicateId {
-                            id: artifact.id.clone(),
-                        });
-                    }
-                    // An artifact records what a resource produced, so a record
-                    // whose resource is not there describes a file nothing can
-                    // explain.
-                    if !kinds.contains_key(&artifact.resource_id)
-                        && !defined.contains_key(artifact.resource_id.as_str())
-                    {
-                        return Err(EditError::UnknownResource {
-                            id: artifact.resource_id.clone(),
-                        });
-                    }
-                }
-                Edit::RemoveArtifact { id } => {
-                    if !recorded.contains(id) {
-                        return Err(EditError::UnknownArtifact { id: id.clone() });
-                    }
-                }
-                Edit::DefineType { definition } => {
-                    if type_ids.contains(definition.id()) {
-                        return Err(EditError::DuplicateId {
-                            id: definition.id().clone(),
-                        });
-                    }
-                    check_type(definition, &type_ids, &typed)?;
-                }
-                Edit::UpdateType { definition } => {
-                    if !type_ids.contains(definition.id()) {
-                        return Err(EditError::UnknownType {
-                            id: definition.id().clone(),
-                        });
-                    }
-                    check_type(definition, &type_ids, &typed)?;
-                }
-                Edit::RemoveType { id } => {
-                    if !type_ids.contains(id) {
-                        return Err(EditError::UnknownType { id: id.clone() });
-                    }
-                    // Refused, never cascaded, for the same reason a resource
-                    // an artifact was produced from is: a table whose `type_id`
-                    // resolves to nothing is a table that no longer decodes,
-                    // and the person who removed the type is the one who can
-                    // say what should happen to it.
-                    if let Some(reader) = type_readers.get(id) {
-                        return Err(EditError::TypeStillRead {
-                            id: id.clone(),
-                            reader: reader.clone(),
-                        });
-                    }
-                    // A type another type points at, on the same terms.
-                    if let Some(referrer) = type_referrers.get(id)
-                        && !untyped.contains(referrer.as_str())
-                    {
-                        return Err(EditError::StillReferenced {
-                            id: id.clone(),
-                            referrer: referrer.clone(),
-                        });
-                    }
-                }
-                Edit::RegisterSource { source } => {
-                    if source_ids.contains(&source.id) {
-                        return Err(EditError::DuplicateId {
-                            id: source.id.clone(),
-                        });
-                    }
-                    if !source.id.starts_with("source:") {
-                        return Err(EditError::WrongSourceIdKind {
-                            id: source.id.clone(),
-                        });
-                    }
-                    // Whitespace is not an explanation. A caller that meant to
-                    // compose a sentence and composed nothing gets a refusal
-                    // rather than a source whose only provenance is a space.
-                    if !source.is_reproducible()
-                        && source
-                            .notes
-                            .as_deref()
-                            .is_none_or(|notes| notes.trim().is_empty())
-                    {
-                        return Err(EditError::CaptureUnexplained {
-                            id: source.id.clone(),
-                        });
-                    }
-                }
-            }
+            check_edit(edit, &existing, &planned)?;
         }
 
         // A creating edit has no existing annotation to locate it by, so the
         // plan names one document up front: the first the project lists. A rule
         // stated once here beats each call site guessing.
+        let primary = |scope, list| editable(&scopes, scope, list).first().cloned();
         let creates = edits
             .iter()
             .any(|edit| matches!(edit, Edit::Annotate { .. } | Edit::Comment { .. }));
-        let primary = annotation_documents.first().cloned();
-        if creates && primary.is_none() {
+        let primary_annotations = primary(Scope::Annotations, &documents.annotations);
+        if creates && primary_annotations.is_none() {
             return Err(EditError::NoAnnotationDocument);
         }
         let defines = edits
             .iter()
             .any(|edit| matches!(edit, Edit::DefineResource { .. }));
-        let primary_resources = resource_documents.first().cloned();
+        let primary_resources = primary(Scope::Resources, &documents.resources);
         if defines && primary_resources.is_none() {
             return Err(EditError::NoResourceDocument);
         }
         let types = edits
             .iter()
             .any(|edit| matches!(edit, Edit::DefineType { .. }));
-        let primary_types = type_documents.first().cloned();
+        let primary_types = primary(Scope::Types, &documents.types);
         if types && primary_types.is_none() {
             return Err(EditError::NoTypeDocument);
         }
 
         Ok(Self {
             root: root.to_path_buf(),
-            seen,
+            seen: existing.seen,
             edits,
-            primary,
+            primary: primary_annotations,
             primary_resources,
             primary_types,
-            primary_sources: writes_sources.then(|| documents.sources.clone()),
+            primary_sources: scopes
+                .contains(&Scope::Sources)
+                .then(|| documents.sources.clone()),
         })
     }
 
@@ -870,7 +419,7 @@ impl EditPlan {
         let mut written = BTreeMap::new();
         for (relative, expected) in &self.seen {
             let (text, mut value) = read(&self.root, relative)?;
-            let actual = digest(&text);
+            let actual = amiga_core::sha256(text.as_bytes());
             if &actual != expected {
                 return Err(EditError::Conflict {
                     path: relative.clone(),
@@ -968,24 +517,14 @@ struct Primary {
 fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
     match edit {
         Edit::Rename { id, name } => {
-            for annotation in document
-                .get_mut("annotations")
-                .and_then(Value::as_array_mut)
-                .into_iter()
-                .flatten()
-            {
+            for annotation in entries_mut(document, "annotations").into_iter().flatten() {
                 if annotation["id"] == *id {
                     annotation["name"] = Value::String(name.clone());
                 }
             }
         }
         Edit::Rebase { id, object_sha256 } => {
-            for annotation in document
-                .get_mut("annotations")
-                .and_then(Value::as_array_mut)
-                .into_iter()
-                .flatten()
-            {
+            for annotation in entries_mut(document, "annotations").into_iter().flatten() {
                 if annotation["id"] == *id {
                     annotation["target"]["object_sha256"] = Value::String(object_sha256.clone());
                     // A rebase is the assertion that made the mark unnecessary,
@@ -1028,10 +567,7 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             if target.is_null() {
                 return;
             }
-            if let Some(annotations) = document
-                .get_mut("annotations")
-                .and_then(Value::as_array_mut)
-            {
+            if let Some(annotations) = entries_mut(document, "annotations") {
                 annotations.push(serde_json::json!({
                     "id": id,
                     "kind": "comment",
@@ -1072,20 +608,10 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
                     );
                 }
             }
-            if let Some(annotations) = document
-                .get_mut("annotations")
-                .and_then(Value::as_array_mut)
-            {
-                annotations.push(annotation);
-            }
+            push_entry(document, "annotations", annotation);
         }
         Edit::Remove { id } => {
-            if let Some(annotations) = document
-                .get_mut("annotations")
-                .and_then(Value::as_array_mut)
-            {
-                annotations.retain(|annotation| annotation["id"] != *id);
-            }
+            remove_entry(document, "annotations", id);
         }
         Edit::DefineResource { resource } => {
             if !is_primary.resources {
@@ -1094,9 +620,7 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             let Ok(value) = serde_json::to_value(resource) else {
                 return;
             };
-            if let Some(resources) = document.get_mut("resources").and_then(Value::as_array_mut) {
-                resources.push(value);
-            }
+            push_entry(document, "resources", value);
         }
         Edit::UpdateResource { resource } => {
             // Replaced in place, wherever it lives: a corrected resource must
@@ -1104,18 +628,10 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             let Ok(value) = serde_json::to_value(resource) else {
                 return;
             };
-            if let Some(resources) = document.get_mut("resources").and_then(Value::as_array_mut) {
-                for existing in resources.iter_mut() {
-                    if existing["id"] == *resource.id() {
-                        *existing = value.clone();
-                    }
-                }
-            }
+            replace_entry(document, "resources", resource.id(), &value);
         }
         Edit::RemoveResource { id } => {
-            if let Some(resources) = document.get_mut("resources").and_then(Value::as_array_mut) {
-                resources.retain(|resource| resource["id"] != *id);
-            }
+            remove_entry(document, "resources", id);
         }
         Edit::RecordArtifact { artifact } => {
             if !is_primary.resources {
@@ -1136,9 +652,7 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             }
         }
         Edit::RemoveArtifact { id } => {
-            if let Some(artifacts) = document.get_mut("artifacts").and_then(Value::as_array_mut) {
-                artifacts.retain(|artifact| artifact["id"] != *id);
-            }
+            remove_entry(document, "artifacts", id);
         }
         Edit::DefineType { definition } => {
             if !is_primary.types {
@@ -1147,9 +661,7 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             let Ok(value) = serde_json::to_value(definition.as_ref()) else {
                 return;
             };
-            if let Some(types) = document.get_mut("types").and_then(Value::as_array_mut) {
-                types.push(value);
-            }
+            push_entry(document, "types", value);
         }
         Edit::UpdateType { definition } => {
             // Replaced in place, wherever it lives, for the same reason a
@@ -1158,18 +670,10 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             let Ok(value) = serde_json::to_value(definition.as_ref()) else {
                 return;
             };
-            if let Some(types) = document.get_mut("types").and_then(Value::as_array_mut) {
-                for existing in types.iter_mut() {
-                    if existing["id"] == *definition.id() {
-                        *existing = value.clone();
-                    }
-                }
-            }
+            replace_entry(document, "types", definition.id(), &value);
         }
         Edit::RemoveType { id } => {
-            if let Some(types) = document.get_mut("types").and_then(Value::as_array_mut) {
-                types.retain(|definition| definition["id"] != *id);
-            }
+            remove_entry(document, "types", id);
         }
         Edit::RegisterSource { source } => {
             if !is_primary.sources {
@@ -1178,11 +682,504 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
             let Ok(value) = serde_json::to_value(source.as_ref()) else {
                 return;
             };
-            if let Some(sources) = document.get_mut("sources").and_then(Value::as_array_mut) {
-                sources.push(value);
+            push_entry(document, "sources", value);
+        }
+    }
+}
+
+/// One of a document's entity arrays, if it has it.
+fn entries_mut<'a>(document: &'a mut Value, list: &str) -> Option<&'a mut Vec<Value>> {
+    document.get_mut(list).and_then(Value::as_array_mut)
+}
+
+fn push_entry(document: &mut Value, list: &str, entry: Value) {
+    if let Some(entries) = entries_mut(document, list) {
+        entries.push(entry);
+    }
+}
+
+/// Replace the entry `id` names, where it stands.
+fn replace_entry(document: &mut Value, list: &str, id: &str, entry: &Value) {
+    for existing in entries_mut(document, list).into_iter().flatten() {
+        if existing["id"] == *id {
+            *existing = entry.clone();
+        }
+    }
+}
+
+fn remove_entry(document: &mut Value, list: &str, id: &str) {
+    if let Some(entries) = entries_mut(document, list) {
+        entries.retain(|entry| entry["id"] != *id);
+    }
+}
+
+/// What the project already holds, as far as one plan's edits need to know it.
+#[derive(Default)]
+struct Existing {
+    /// Every document the plan would write, with its digest.
+    seen: BTreeMap<String, String>,
+    /// Annotation ID to kind.
+    annotations: BTreeMap<String, String>,
+    /// Which annotation is about which, so a removal cannot leave a comment
+    /// pointing at nothing.
+    annotation_referrers: BTreeMap<String, String>,
+    /// Resource ID to kind: "is that ID a palette" is what a reference check
+    /// needs and what an ID alone cannot say.
+    resources: BTreeMap<String, String>,
+    /// Which resource reads which.
+    resource_referrers: BTreeMap<String, String>,
+    artifacts: BTreeSet<String>,
+    /// Resource ID to an artifact made from it.
+    produced: BTreeMap<String, String>,
+    /// The types and load maps a resource may name, with what each one is.
+    references: BTreeMap<String, &'static str>,
+    /// The type ids this project already defines, so a definition cannot reuse
+    /// one and a reference cannot dangle.
+    types: BTreeSet<String>,
+    /// One type naming another: a struct's fields, an array's element, a
+    /// pointer's pointee, an enum's base, an alias's target.
+    type_referrers: BTreeMap<String, String>,
+    /// Which resource or annotation decodes through which type.
+    type_readers: BTreeMap<String, String>,
+    /// Every ID the sources document declares.
+    sources: BTreeSet<String>,
+}
+
+impl Existing {
+    /// Read what edits in `scopes` can change, and what they can refer to.
+    fn read(
+        root: &Path,
+        documents: &crate::document::DocumentIndex,
+        scopes: &[Scope],
+    ) -> Result<Self, EditError> {
+        let mut existing = Self::default();
+        let editable = |scope: Scope, list| editable(scopes, scope, list);
+
+        for relative in editable(Scope::Annotations, &documents.annotations) {
+            let (text, value) = read(root, relative)?;
+            existing
+                .seen
+                .insert(relative.clone(), amiga_core::sha256(text.as_bytes()));
+            for annotation in value["annotations"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(kind)) =
+                    (annotation["id"].as_str(), annotation["kind"].as_str())
+                {
+                    existing.annotations.insert(id.to_owned(), kind.to_owned());
+                    // The two ways one annotation names another: a comment's
+                    // entity target, and a variable's owning function. Field
+                    // names rather than a blind string scan, so a comment whose
+                    // *text* mentions an id does not become a false refusal.
+                    for subject in [
+                        annotation["target"]["entity_id"].as_str(),
+                        annotation["function_id"].as_str(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        existing
+                            .annotation_referrers
+                            .insert(subject.to_owned(), id.to_owned());
+                    }
+                }
+            }
+        }
+
+        // The resource half, read on the same terms: only when an edit could
+        // change it.
+        for relative in editable(Scope::Resources, &documents.resources) {
+            let (text, value) = read(root, relative)?;
+            existing
+                .seen
+                .insert(relative.clone(), amiga_core::sha256(text.as_bytes()));
+            for resource in value["resources"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(kind)) = (resource["id"].as_str(), resource["kind"].as_str())
+                {
+                    existing.resources.insert(id.to_owned(), kind.to_owned());
+                    // One resource naming another, so removing a palette an
+                    // image reads is a refusal rather than a broken decode.
+                    if let Some(palette) = resource["palette_resource_id"].as_str() {
+                        existing
+                            .resource_referrers
+                            .insert(palette.to_owned(), id.to_owned());
+                    }
+                }
+            }
+            for artifact in value["artifacts"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(resource)) =
+                    (artifact["id"].as_str(), artifact["resource_id"].as_str())
+                {
+                    existing.produced.insert(resource.to_owned(), id.to_owned());
+                    existing.artifacts.insert(id.to_owned());
+                }
+            }
+        }
+
+        // Type documents are read on two different terms. A resource edit reads
+        // them to check a `type_id` and never writes them, so their digests stay
+        // out of its conflict check; a type edit reads *and rewrites* them, so
+        // they are in `seen` and a concurrent write is a conflict.
+        let writes_types = scopes.contains(&Scope::Types);
+        if writes_types || scopes.contains(&Scope::Resources) {
+            for relative in &documents.types {
+                let (text, value) = read(root, relative)?;
+                if writes_types {
+                    existing
+                        .seen
+                        .insert(relative.clone(), amiga_core::sha256(text.as_bytes()));
+                }
+                for definition in value["types"].as_array().into_iter().flatten() {
+                    let Some(id) = definition["id"].as_str() else {
+                        continue;
+                    };
+                    existing.references.insert(id.to_owned(), "type");
+                    existing.types.insert(id.to_owned());
+                    if writes_types {
+                        for referenced in type_references(definition) {
+                            existing.type_referrers.insert(referenced, id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+
+        // What reads which type, so removing a type something decodes through
+        // is a refusal rather than a table or a variable that no longer decodes.
+        // Both lists are read without being written, the mirror of the paragraph
+        // above: a type edit rewrites neither, so their digests are not part of
+        // this plan's conflict check.
+        if writes_types {
+            for (list, field) in [
+                (&documents.resources, "resources"),
+                (&documents.annotations, "annotations"),
+            ] {
+                for relative in list {
+                    let (_, value) = read(root, relative)?;
+                    for entry in value[field].as_array().into_iter().flatten() {
+                        if let (Some(id), Some(type_id)) =
+                            (entry["id"].as_str(), entry["type_id"].as_str())
+                        {
+                            existing
+                                .type_readers
+                                .insert(type_id.to_owned(), id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+
+        // The sources document, read only when an edit can change it. There is
+        // exactly one — the index names it as a string, not a list — so there is
+        // no primary to choose, only whether this plan writes it at all.
+        //
+        // Object IDs are collected beside source IDs because the two share one
+        // namespace in the derivation graph: an object naming its parent looks
+        // one ID up, and a source that reused an object's ID would make that
+        // lookup answer with the wrong thing.
+        if scopes.contains(&Scope::Sources) {
+            let relative = &documents.sources;
+            let (text, value) = read(root, relative)?;
+            existing
+                .seen
+                .insert(relative.clone(), amiga_core::sha256(text.as_bytes()));
+            for list in ["sources", "objects", "source_sets"] {
+                for entry in value[list].as_array().into_iter().flatten() {
+                    if let Some(id) = entry["id"].as_str() {
+                        existing.sources.insert(id.to_owned());
+                    }
+                }
+            }
+        }
+
+        if scopes.contains(&Scope::Resources) {
+            for relative in &documents.programs {
+                let (_, value) = read(root, relative)?;
+                for image in value["images"].as_array().into_iter().flatten() {
+                    for map in image["load_maps"].as_array().into_iter().flatten() {
+                        if let Some(id) = map["id"].as_str() {
+                            existing.references.insert(id.to_owned(), "load map");
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(existing)
+    }
+}
+
+/// The documents of one list, if the plan has an edit that writes that list.
+fn editable<'a>(scopes: &[Scope], scope: Scope, list: &'a [String]) -> &'a [String] {
+    if scopes.contains(&scope) { list } else { &[] }
+}
+
+/// What a plan creates and removes.
+///
+/// A plan applies as one unit, so a referrer this plan also removes is not a
+/// referrer afterwards. Checking against the documents alone would refuse
+/// "remove the comment and the name it is about", which is exactly the sequence
+/// a person needs.
+///
+/// Likewise for creation: an annotation this plan creates is a valid subject for
+/// a comment in the same plan. Checking only what is on disk would refuse
+/// "classify this region, and say why", which is one thought, not two. The same
+/// goes for a palette and the image that reads it, and for a record layout and
+/// the table that decodes through it.
+#[derive(Default)]
+struct Planned<'a> {
+    annotations: BTreeSet<&'a str>,
+    removed_annotations: BTreeSet<&'a str>,
+    /// Resource ID to kind, for each one this plan defines or updates.
+    resources: BTreeMap<&'a str, &'static str>,
+    removed_resources: BTreeSet<&'a str>,
+    /// Re-exporting an unchanged resource produces the same key and therefore
+    /// the same artifact id, and the export replaces the record in one plan.
+    /// Without this the second export of an unedited resource would refuse
+    /// itself.
+    removed_artifacts: BTreeSet<&'a str>,
+    types: BTreeSet<&'a str>,
+    removed_types: BTreeSet<&'a str>,
+}
+
+impl<'a> Planned<'a> {
+    fn by(edits: &'a [Edit]) -> Self {
+        let mut planned = Self::default();
+        for edit in edits {
+            match edit {
+                Edit::Annotate { id, .. } | Edit::Comment { id, .. } => {
+                    planned.annotations.insert(id);
+                }
+                Edit::Remove { id } => {
+                    planned.removed_annotations.insert(id);
+                }
+                Edit::DefineResource { resource } | Edit::UpdateResource { resource } => {
+                    planned.resources.insert(resource.id(), resource.kind());
+                }
+                Edit::RemoveResource { id } => {
+                    planned.removed_resources.insert(id);
+                }
+                Edit::RemoveArtifact { id } => {
+                    planned.removed_artifacts.insert(id);
+                }
+                Edit::DefineType { definition } | Edit::UpdateType { definition } => {
+                    planned.types.insert(definition.id());
+                }
+                Edit::RemoveType { id } => {
+                    planned.removed_types.insert(id);
+                }
+                Edit::Rename { .. }
+                | Edit::Rebase { .. }
+                | Edit::RecordArtifact { .. }
+                | Edit::RegisterSource { .. } => {}
+            }
+        }
+        planned
+    }
+}
+
+/// Refuse an edit the project, or the rest of the plan, contradicts.
+fn check_edit(edit: &Edit, existing: &Existing, planned: &Planned<'_>) -> Result<(), EditError> {
+    match edit {
+        Edit::Rename { id, .. } => match existing.annotations.get(id) {
+            None => {
+                return Err(EditError::UnknownSubject { id: id.clone() });
+            }
+            Some(kind) if kind != "function" && kind != "symbol" => {
+                return Err(EditError::NotRenameable {
+                    id: id.clone(),
+                    kind: kind.clone(),
+                });
+            }
+            Some(_) => {}
+        },
+        Edit::Rebase { id, .. } => {
+            if !existing.annotations.contains_key(id) {
+                return Err(EditError::UnknownSubject { id: id.clone() });
+            }
+        }
+        Edit::Comment { id, on, .. } => {
+            if existing.annotations.contains_key(id) {
+                return Err(EditError::DuplicateId { id: id.clone() });
+            }
+            if !id.starts_with("annotation:") {
+                return Err(EditError::WrongIdKind {
+                    id: id.clone(),
+                    kind: "comment".to_owned(),
+                    expected: "annotation",
+                });
+            }
+            // Only the entity form has a subject to check. A byte target
+            // names an object, and whether *that* resolves is the
+            // validator's question about the project, not this plan's
+            // about the annotations it is editing.
+            if let CommentSubject::Entity { entity_id } = on
+                && !existing.annotations.contains_key(entity_id)
+                && !planned.annotations.contains(entity_id.as_str())
+            {
+                return Err(EditError::UnknownSubject {
+                    id: entity_id.clone(),
+                });
+            }
+        }
+        Edit::Annotate { id, kind, .. } => {
+            if existing.annotations.contains_key(id) {
+                return Err(EditError::DuplicateId { id: id.clone() });
+            }
+            let Some(expected) = id_prefix_for(kind) else {
+                return Err(EditError::UnknownKind { kind: kind.clone() });
+            };
+            // Checked where it is written rather than discovered at the
+            // next load: the ID grammar has its own kind vocabulary, and
+            // `region:` is not in it however natural it reads.
+            if !id.starts_with(&format!("{expected}:")) {
+                return Err(EditError::WrongIdKind {
+                    id: id.clone(),
+                    kind: kind.clone(),
+                    expected,
+                });
+            }
+        }
+        Edit::Remove { id } => {
+            if !existing.annotations.contains_key(id) {
+                return Err(EditError::UnknownSubject { id: id.clone() });
+            }
+            // Refuse rather than cascade. Cascading would silently
+            // delete a person's reasoning along with the name it was
+            // about, which is the more expensive mistake of the two —
+            // and the one they cannot undo by reading the refusal.
+            if let Some(referrer) = existing.annotation_referrers.get(id)
+                && !planned.removed_annotations.contains(referrer.as_str())
+            {
+                return Err(EditError::StillReferenced {
+                    id: id.clone(),
+                    referrer: referrer.clone(),
+                });
+            }
+        }
+        Edit::DefineResource { resource } => {
+            if existing.resources.contains_key(resource.id()) {
+                return Err(EditError::DuplicateId {
+                    id: resource.id().clone(),
+                });
+            }
+            check_resource(resource, existing, planned)?;
+        }
+        Edit::UpdateResource { resource } => {
+            if !existing.resources.contains_key(resource.id()) {
+                return Err(EditError::UnknownResource {
+                    id: resource.id().clone(),
+                });
+            }
+            check_resource(resource, existing, planned)?;
+        }
+        Edit::RemoveResource { id } => {
+            if !existing.resources.contains_key(id) {
+                return Err(EditError::UnknownResource { id: id.clone() });
+            }
+            // Refused, never cascaded, for the same reason a name with
+            // a comment about it is: the artifact record names a file
+            // that still exists, and deleting the record would leave
+            // bytes on disk nothing can explain.
+            if let Some(artifact) = existing.produced.get(id) {
+                return Err(EditError::ResourceHasArtifact {
+                    id: id.clone(),
+                    artifact: artifact.clone(),
+                });
+            }
+            if let Some(referrer) = existing.resource_referrers.get(id)
+                && !planned.removed_resources.contains(referrer.as_str())
+            {
+                return Err(EditError::StillReferenced {
+                    id: id.clone(),
+                    referrer: referrer.clone(),
+                });
+            }
+        }
+        Edit::RecordArtifact { artifact } => {
+            if existing.artifacts.contains(&artifact.id)
+                && !planned.removed_artifacts.contains(artifact.id.as_str())
+            {
+                return Err(EditError::DuplicateId {
+                    id: artifact.id.clone(),
+                });
+            }
+            // An artifact records what a resource produced, so a record
+            // whose resource is not there describes a file nothing can
+            // explain.
+            if !existing.resources.contains_key(&artifact.resource_id)
+                && !planned
+                    .resources
+                    .contains_key(artifact.resource_id.as_str())
+            {
+                return Err(EditError::UnknownResource {
+                    id: artifact.resource_id.clone(),
+                });
+            }
+        }
+        Edit::RemoveArtifact { id } => {
+            if !existing.artifacts.contains(id) {
+                return Err(EditError::UnknownArtifact { id: id.clone() });
+            }
+        }
+        Edit::DefineType { definition } => {
+            if existing.types.contains(definition.id()) {
+                return Err(EditError::DuplicateId {
+                    id: definition.id().clone(),
+                });
+            }
+            check_type(definition, existing, planned)?;
+        }
+        Edit::UpdateType { definition } => {
+            if !existing.types.contains(definition.id()) {
+                return Err(EditError::UnknownType {
+                    id: definition.id().clone(),
+                });
+            }
+            check_type(definition, existing, planned)?;
+        }
+        Edit::RemoveType { id } => {
+            if !existing.types.contains(id) {
+                return Err(EditError::UnknownType { id: id.clone() });
+            }
+            // Refused, never cascaded, for the same reason a resource
+            // an artifact was produced from is: a table whose `type_id`
+            // resolves to nothing is a table that no longer decodes,
+            // and the person who removed the type is the one who can
+            // say what should happen to it.
+            if let Some(reader) = existing.type_readers.get(id) {
+                return Err(EditError::TypeStillRead {
+                    id: id.clone(),
+                    reader: reader.clone(),
+                });
+            }
+            // A type another type points at, on the same terms.
+            if let Some(referrer) = existing.type_referrers.get(id)
+                && !planned.removed_types.contains(referrer.as_str())
+            {
+                return Err(EditError::StillReferenced {
+                    id: id.clone(),
+                    referrer: referrer.clone(),
+                });
+            }
+        }
+        Edit::RegisterSource { source } => {
+            if existing.sources.contains(&source.id) {
+                return Err(EditError::DuplicateId {
+                    id: source.id.clone(),
+                });
+            }
+            if !source.id.starts_with("source:") {
+                return Err(EditError::WrongSourceIdKind {
+                    id: source.id.clone(),
+                });
+            }
+            if source.is_unexplained_capture() {
+                return Err(EditError::CaptureUnexplained {
+                    id: source.id.clone(),
+                });
             }
         }
     }
+    Ok(())
 }
 
 /// Check one resource's references before it is written.
@@ -1194,9 +1191,8 @@ fn apply_to(document: &mut Value, edit: &Edit, is_primary: Primary) {
 /// discovered at export.
 fn check_resource(
     resource: &crate::document::Resource,
-    kinds: &BTreeMap<String, String>,
-    defined: &BTreeMap<&str, &str>,
-    references: &BTreeMap<String, String>,
+    existing: &Existing,
+    planned: &Planned<'_>,
 ) -> Result<(), EditError> {
     use crate::document::Resource;
 
@@ -1208,11 +1204,13 @@ fn check_resource(
         // A resource this plan defines counts: "here is the palette, and here
         // is the image that reads it" is one thought, not two edits that have
         // to be ordered by hand.
-        let found = kinds
+        let found = existing
+            .resources
             .get(reference)
             .map(String::as_str)
-            .or_else(|| defined.get(reference).copied())
-            .or_else(|| references.get(reference).map(String::as_str));
+            .or_else(|| planned.resources.get(reference).copied())
+            .or_else(|| planned.types.contains(reference).then_some("type"))
+            .or_else(|| existing.references.get(reference).copied());
         let Some(found) = found else {
             return Err(EditError::DanglingReference {
                 id: id.clone(),
@@ -1280,8 +1278,8 @@ fn type_references(definition: &Value) -> Vec<String> {
 /// whole answer.
 fn check_type(
     definition: &crate::document::TypeDefinition,
-    type_ids: &std::collections::BTreeSet<String>,
-    typed: &std::collections::BTreeSet<&str>,
+    existing: &Existing,
+    planned: &Planned<'_>,
 ) -> Result<(), EditError> {
     let id = definition.id();
     if !id.starts_with("type:") {
@@ -1294,7 +1292,7 @@ fn check_type(
         // A type this plan defines counts, so a struct and the primitives its
         // fields point at can be written in one plan rather than in an order a
         // caller has to work out.
-        if !type_ids.contains(&reference) && !typed.contains(reference.as_str()) {
+        if !existing.types.contains(&reference) && !planned.types.contains(reference.as_str()) {
             return Err(EditError::DanglingReference {
                 id: id.clone(),
                 reference,
@@ -1330,12 +1328,4 @@ fn read(root: &Path, relative: &str) -> Result<(String, Value), EditError> {
         source,
     })?;
     Ok((text, value))
-}
-
-fn digest(text: &str) -> String {
-    use sha2::{Digest as _, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }

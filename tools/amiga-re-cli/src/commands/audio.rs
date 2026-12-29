@@ -10,21 +10,14 @@ use super::*;
 /// rather than as a description with flat indices that would look plausible.
 pub(crate) fn iff_image(path: &Path) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::GraphicsIlbmDecode(
-                amiga_operations::IlbmDecodeArguments::new(name.as_str()),
-            ),
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::GraphicsIlbmDecode(
+            amiga_operations::IlbmDecodeArguments::new(source.name()),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome)
-        .with_context(|| format!("failed to decode {} as ILBM", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to decode {} as ILBM", source.path.display()))?;
     let ilbm = outcome
         .graphics_ilbm_decode()
         .context("the ILBM decode returned no result")?;
@@ -76,19 +69,14 @@ pub(crate) fn iff_image(path: &Path) -> Result<()> {
 
 pub(crate) fn iff_samples(path: &Path) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver);
-    let request = amiga_operations::RequestEnvelope::read(
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
         amiga_operations::OperationRequestDocument::AudioSampleDecode(
-            amiga_operations::AudioSampleArguments::new(name.as_str()),
+            amiga_operations::AudioSampleArguments::new(source.name()),
         ),
-    );
-
-    let outcome = amiga_operations::Router::execute(&request, &context);
-    fail_on_errors(&outcome).with_context(|| format!("failed to read {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to read {}", source.path.display()))?;
     let sample = outcome
         .audio_sample_decode()
         .context("the sample operation returned no result")?;
@@ -115,49 +103,34 @@ pub(crate) fn iff_samples(path: &Path) -> Result<()> {
 /// taking the path apart here is what keeps that split from reaching the user.
 pub(crate) fn iff_to_wav(path: &Path, output: &Path, force: bool) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
-    let policy = if force {
-        amiga_operations::OutputPolicy::ReplaceMatchingProvenance
-    } else {
-        amiga_operations::OutputPolicy::CreateOnly
-    };
+    let policy = output_policy(force);
     let arguments = amiga_operations::AudioSampleExportArguments::new(
-        amiga_operations::AudioSampleArguments::new(name.as_str()),
+        amiga_operations::AudioSampleArguments::new(source.name()),
         destination.as_str(),
     )
     .with_file_name(file_name)
     .with_policy(policy);
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
 
-    let mut prepare = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::AudioSampleExport(arguments.clone()),
-    );
-    prepare.execution.mode = amiga_operations::ExecutionMode::Prepare;
-    let prepared = amiga_operations::Router::execute(&prepare, &context);
-    fail_on_errors(&prepared)
-        .with_context(|| format!("failed to convert {}", resolved.display()))?;
+    let document = amiga_operations::OperationRequestDocument::AudioSampleExport(arguments);
+    let prepared = execute_as(
+        amiga_operations::ExecutionMode::Prepare,
+        document.clone(),
+        &context,
+    )
+    .with_context(|| format!("failed to convert {}", source.path.display()))?;
     let plan = prepared
         .audio_sample_export()
         .context("the export operation produced no plan")?
         .plan
         .clone();
 
-    let mut commit = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::AudioSampleExport(arguments),
-    );
-    commit.execution.mode = amiga_operations::ExecutionMode::CommitReviewed {
-        approved_plan_sha256: plan.plan_sha256.clone(),
-    };
-    let committed = amiga_operations::Router::execute(&commit, &context);
-    fail_on_errors(&committed)
-        .with_context(|| format!("failed to convert {}", resolved.display()))?;
+    execute_as(approve(&plan.plan_sha256), document, &context)
+        .with_context(|| format!("failed to convert {}", source.path.display()))?;
 
     row!(out, "Wrote the WAV to {}", output.display());
     row!(out, "Plan SHA-256: {}", plan.plan_sha256);
@@ -171,22 +144,16 @@ pub(crate) fn iff_to_wav(path: &Path, output: &Path, force: bool) -> Result<()> 
 /// Report candidate raw-PCM regions, from `audio.pcm.scan`.
 pub(crate) fn sample_scan(path: &Path, block: usize, min_len: usize) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AudioPcmScan(
-                amiga_operations::PcmScanArguments::new(name.as_str())
-                    .with_block(block)
-                    .with_minimum_length(min_len),
-            ),
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AudioPcmScan(
+            amiga_operations::PcmScanArguments::new(source.name())
+                .with_block(block)
+                .with_minimum_length(min_len),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to scan {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to scan {}", source.path.display()))?;
     let scan = outcome
         .audio_pcm_scan()
         .context("the PCM scan returned no result")?;
@@ -227,36 +194,23 @@ pub(crate) fn sample_to_wav(
     force: bool,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let arguments = amiga_operations::PcmExportArguments::new(
-        amiga_operations::PcmArguments::new(
-            source_name.as_str(),
-            offset as usize,
-            length as usize,
-            rate,
-        ),
+        amiga_operations::PcmArguments::new(source.name(), offset as usize, length as usize, rate),
         destination.as_str(),
     )
     .with_file_name(file_name)
     .with_policy(output_policy(force));
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::AudioPcmExport(arguments),
         &context,
         "WAV export",
-        |outcome| {
-            outcome
-                .audio_pcm_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.audio_pcm_export()?.plan),
     )?;
     let export = committed
         .audio_pcm_export()
@@ -280,20 +234,14 @@ pub(crate) fn sample_to_wav(
 /// Report tracker modules found by signature, from `audio.module.scan`.
 pub(crate) fn mod_scan(path: &Path) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::AudioModuleScan(
-                amiga_operations::ModuleScanArguments::new(name.as_str()),
-            ),
+    let source = HostSource::resolve(path)?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::AudioModuleScan(
+            amiga_operations::ModuleScanArguments::new(source.name()),
         ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to scan {}", resolved.display()))?;
+        &source.context(),
+    )
+    .with_context(|| format!("failed to scan {}", source.path.display()))?;
     let scan = outcome
         .audio_module_scan()
         .context("the module scan returned no result")?;
@@ -331,31 +279,23 @@ pub(crate) fn mod_scan(path: &Path) -> Result<()> {
 /// would renumber the rest, but an empty slot is not worth a line here.
 pub(crate) fn mod_extract(path: &Path, output: &Path, offset: u32, force: bool) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
 
     let arguments = amiga_operations::ModuleExportArguments::new(
-        amiga_operations::ModuleArguments::new(source_name.as_str()).with_offset(offset as usize),
+        amiga_operations::ModuleArguments::new(source.name()).with_offset(offset as usize),
         destination.as_str(),
     )
     .with_file_name(file_name)
     .with_policy(output_policy(force));
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
     let committed = commit_reviewed(
         amiga_operations::OperationRequestDocument::AudioModuleExport(arguments),
         &context,
         "module extraction",
-        |outcome| {
-            outcome
-                .audio_module_export()
-                .map(|export| export.plan.plan_sha256.clone())
-        },
+        |outcome| Some(&outcome.audio_module_export()?.plan),
     )?;
     let export = committed
         .audio_module_export()
@@ -486,26 +426,20 @@ fn unpack(
     ) -> amiga_operations::OperationRequestDocument,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(input)?;
-    let (source_base, source_name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(input)?;
     let (output_base, destination, file_name) = split_destination_file(output)?;
     let document = request(
-        source_name.as_str(),
+        source.name(),
         destination.as_str(),
         file_name,
         output_policy(force),
     );
 
-    let sources = amiga_operations::FilesystemSourceResolver::new(source_base);
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
-    let context =
-        amiga_operations::ExecutionContext::new(&sources).with_destinations(&destinations);
+    let context = source.context().with_destinations(&destinations);
 
     let committed = commit_reviewed(document, &context, "decompression", |outcome| {
-        outcome
-            .compress_export()
-            .map(|export| export.plan.plan_sha256.clone())
+        Some(&outcome.compress_export()?.plan)
     })?;
     let export = committed
         .compress_export()
@@ -515,7 +449,7 @@ fn unpack(
         out,
         "Decoded {} bytes from {} to {}",
         export.decoded.decoded_bytes,
-        resolved.display(),
+        source.path.display(),
         output.display()
     );
     row!(out, "Plan SHA-256: {}", export.plan.plan_sha256);

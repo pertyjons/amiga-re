@@ -22,106 +22,58 @@
 //! finding the hunk again — is the second implementation this whole layer
 //! exists to remove.
 
-use std::fmt::Write as _;
-
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedCodeDisassemble;
 use crate::protocol::Status;
-use crate::request::{CodeDisassembleMode, CodeRegion, OperationName};
+use crate::request::{CodeDisassembleMode, CodeRegion};
 use crate::response::{
     CodeCallEdge, CodeCoverage, CodeDisassembleResult, CodeExternalFlow, CodeExternalKind,
     CodeFlowEdge, CodeFlowFacts, CodeFlowKind, CodeUnresolvedFlow, DisassembledInstruction,
-    OperationOutcome, OperationResult, SourcePin, UnreachedRun,
+    OperationResult, SourcePin, UnreachedRun,
 };
-use crate::source::SourceError;
-
-/// Lowercase hex, the encoding every byte string in this response uses.
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        // Writing to a String cannot fail.
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
 
 pub(crate) fn run(
     request: &NormalizedCodeDisassemble,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisCodeDisassemble,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    if let Err(diagnostic) = super::code::verify_pin(&source, request.expected_sha256.as_deref()) {
-        diagnostics.push(diagnostic);
-        return outcome(Status::Error, diagnostics, None);
-    }
+    super::code::verify_pin(&source, request.expected_sha256.as_deref())?;
 
     let entries = match request.mode {
         CodeDisassembleMode::Linear => &[][..],
         CodeDisassembleMode::Flow => request.entries.as_slice(),
     };
+    let follows_flow = request.mode == CodeDisassembleMode::Flow;
     let (code, hunk_bytes, flow_analysis) = match request.region {
-        CodeRegion::Hunk => match super::code::locate(source.bytes(), request.hunk, entries) {
-            Ok(located) => {
-                let analysis = (request.mode == CodeDisassembleMode::Flow)
-                    .then(|| located.analyze(&request.entries, request.origin));
-                (located.code, located.hunk_bytes, analysis)
-            }
-            Err(diagnostic) => {
-                diagnostics.push(diagnostic);
-                return outcome(Status::Error, diagnostics, None);
-            }
-        },
-        CodeRegion::Raw => match super::code::raw_code_length(source.bytes(), entries) {
-            Ok(length) => {
-                let analysis = (request.mode == CodeDisassembleMode::Flow).then(|| {
-                    amiga_disasm::analyze_entries_with(
-                        source.bytes(),
-                        &request.entries,
-                        &amiga_disasm::FlowOptions {
-                            rebase: request.origin.map(amiga_disasm::Rebase::new),
-                            relocations: None,
-                        },
-                    )
-                });
-                (source.bytes(), length, analysis)
-            }
-            Err(diagnostic) => {
-                diagnostics.push(diagnostic);
-                return outcome(Status::Error, diagnostics, None);
-            }
-        },
+        CodeRegion::Hunk => {
+            let located = super::code::locate(source.bytes(), request.hunk, entries)?;
+            let analysis = follows_flow.then(|| located.analyze(&request.entries, request.origin));
+            (located.code, located.hunk_bytes, analysis)
+        }
+        CodeRegion::Raw => {
+            let length = super::code::raw_code_length(source.bytes(), entries)?;
+            let analysis = follows_flow.then(|| {
+                amiga_disasm::analyze_entries_with(
+                    source.bytes(),
+                    &request.entries,
+                    &amiga_disasm::FlowOptions {
+                        rebase: request.origin.map(amiga_disasm::Rebase::new),
+                        relocations: None,
+                    },
+                )
+            });
+            (source.bytes(), length, analysis)
+        }
         CodeRegion::BootBlock => unreachable!("normalization refuses boot blocks"),
     };
 
-    let pin = SourcePin {
-        size: source.size(),
-        sha256: source.sha256().to_owned(),
-    };
+    let pin = SourcePin::of(&source);
     // With an origin, every instruction reports the address the MC68000 would
     // fetch it from. Without one there is no such address, and inventing offset
     // zero as an address would be a claim nobody made.
@@ -131,29 +83,19 @@ pub(crate) fn run(
         CodeDisassembleMode::Linear => {
             let end = request.end.unwrap_or(hunk_bytes);
             if request.start > hunk_bytes || end > hunk_bytes {
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!(
-                            "range {:#x}..{end:#x} is outside the selected code region's \
-                             {hunk_bytes:#x} bytes",
-                            request.start
-                        ),
-                    )
-                    .at("$.request.arguments.end"),
-                );
-                return outcome(Status::Error, diagnostics, None);
+                return Err(Diagnostic::error(
+                    DiagnosticCode::RequestArgumentOutOfRange,
+                    format!(
+                        "range {:#x}..{end:#x} is outside the selected code region's \
+                         {hunk_bytes:#x} bytes",
+                        request.start
+                    ),
+                )
+                .at("$.request.arguments.end"));
             }
-            let swept = match amiga_disasm::sweep(code, request.start, end) {
-                Ok(swept) => swept,
-                Err(error) => {
-                    diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::AnalysisCodeUndecodable,
-                        error.to_string(),
-                    ));
-                    return outcome(Status::Error, diagnostics, None);
-                }
-            };
+            let swept = amiga_disasm::sweep(code, request.start, end).map_err(|error| {
+                Diagnostic::error(DiagnosticCode::AnalysisCodeUndecodable, error.to_string())
+            })?;
             events.emit(OperationEvent::Progress {
                 phase: "sweep_instructions",
                 completed: swept.len() as u64,
@@ -199,11 +141,10 @@ pub(crate) fn run(
                 instructions_truncated: truncated,
                 flow: None,
             };
-            outcome(
+            Ok((
                 Status::Success,
-                diagnostics,
                 Some(OperationResult::AnalysisCodeDisassemble(result)),
-            )
+            ))
         }
         CodeDisassembleMode::Flow => {
             let Some(analysis) = flow_analysis else {
@@ -363,11 +304,10 @@ pub(crate) fn run(
                 instructions_truncated,
                 flow: Some(flow),
             };
-            outcome(
+            Ok((
                 Status::Success,
-                diagnostics,
                 Some(OperationResult::AnalysisCodeDisassemble(result)),
-            )
+            ))
         }
     }
 }

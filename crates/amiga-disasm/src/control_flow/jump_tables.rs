@@ -56,7 +56,7 @@ pub(super) fn targets(
     site: u32,
 ) -> Option<Vec<u32>> {
     let jump = analysis.instructions.get(&site)?;
-    if Isa::from(jump.instruction.opcode) != Isa::Jmp {
+    if jump.isa() != Isa::Jmp {
         return None;
     }
     let mut prefix = vec![jump];
@@ -81,7 +81,7 @@ pub(super) fn targets(
     if !matches!(
         guard.instruction.operands,
         Operands::ConditionDisplacement(2, _)
-    ) || Isa::from(guard.instruction.opcode) != Isa::Bcc
+    ) || guard.isa() != Isa::Bcc
     {
         return None;
     }
@@ -89,7 +89,7 @@ pub(super) fn targets(
     // Include it in the proof so a path entering at CMP cannot skip the base.
     let start = compare_index
         .checked_sub(1)
-        .filter(|index| Isa::from(prefix[*index].instruction.opcode) == Isa::Lea)
+        .filter(|index| prefix[*index].isa() == Isa::Lea)
         .unwrap_or(compare_index);
     let prefix = &prefix[start..];
     if !exclusive_prefix(analysis, index, prefix, guard.address) {
@@ -170,9 +170,7 @@ pub(super) fn targets(
         // opcode or a decoder-unknown word just because its address is even.
         if targets.insert(target) {
             let decoded = decode(code, target, target)?;
-            if Isa::from(decoded.instruction.opcode) == Isa::Unknown
-                && !decoded.is_opaque_fallthrough()
-            {
+            if decoded.isa() == Isa::Unknown && !decoded.is_opaque_fallthrough() {
                 return None;
             }
         }
@@ -181,10 +179,7 @@ pub(super) fn targets(
 }
 
 fn comparison(decoded: &DecodedInstruction) -> Option<(Size, u8, u32)> {
-    match (
-        Isa::from(decoded.instruction.opcode),
-        decoded.instruction.operands,
-    ) {
+    match (decoded.isa(), decoded.instruction.operands) {
         (
             Isa::Cmpi,
             Operands::SizeEffectiveAddressImmediate(size, AddressingMode::Drd(register), maximum),
@@ -236,10 +231,7 @@ fn exclusive_prefix(
 
 /// (entry width, register receiving the entry, table addressing mode).
 fn table_load(decoded: &DecodedInstruction) -> Option<(u32, u8, AddressingMode)> {
-    match (
-        Isa::from(decoded.instruction.opcode),
-        decoded.instruction.operands,
-    ) {
+    match (decoded.isa(), decoded.instruction.operands) {
         (
             Isa::Move,
             Operands::SizeEffectiveAddressEffectiveAddress(
@@ -256,10 +248,7 @@ fn table_load(decoded: &DecodedInstruction) -> Option<(u32, u8, AddressingMode)>
 }
 
 fn scale_factor(decoded: &DecodedInstruction, size: Size, register: u8) -> Option<u32> {
-    match (
-        Isa::from(decoded.instruction.opcode),
-        decoded.instruction.operands,
-    ) {
+    match (decoded.isa(), decoded.instruction.operands) {
         (
             Isa::Add,
             Operands::RegisterDirectionSizeEffectiveAddress(
@@ -309,7 +298,7 @@ fn lea_offset(
     analysis: &ControlFlowAnalysis,
     decoded: &DecodedInstruction,
 ) -> Option<(u8, u32)> {
-    if Isa::from(decoded.instruction.opcode) != Isa::Lea {
+    if decoded.isa() != Isa::Lea {
         return None;
     }
     let Operands::RegisterEffectiveAddress(register, mode) = decoded.instruction.operands else {

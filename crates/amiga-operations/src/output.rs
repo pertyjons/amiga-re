@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::source::SourceNameError;
 
 /// What an operation may do to a destination that already exists.
@@ -157,6 +158,17 @@ pub struct PlannedOutput {
     pub sha256: String,
 }
 
+impl PlannedOutput {
+    /// Describe `bytes` as they would be written at `path`.
+    pub(crate) fn new(path: String, bytes: &[u8]) -> Self {
+        Self {
+            path,
+            size: bytes.len() as u64,
+            sha256: amiga_core::sha256(bytes),
+        }
+    }
+}
+
 /// Everything an operation intends to write, and where.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct WritePlan {
@@ -253,6 +265,17 @@ pub enum DestinationError {
     /// The name resolved, but not to something a write may target.
     #[error("destination `{name}` is not usable: {reason}")]
     Unusable { name: String, reason: String },
+}
+
+/// The refusal as a handler reports it.
+impl From<DestinationError> for Diagnostic {
+    fn from(error: DestinationError) -> Self {
+        let code = match error {
+            DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
+            DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
+        };
+        Self::error(code, error.to_string())
+    }
 }
 
 /// The destinations under one host directory.

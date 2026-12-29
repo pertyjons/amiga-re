@@ -12,57 +12,23 @@
 //! thresholds. Both live here because they answer the same shape of question
 //! about the same file, and a caller sweeping an unknown disk asks both.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedModuleScan, NormalizedPcmScan};
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    FoundModule, ModuleScanResult, OperationOutcome, OperationResult, PcmRegion, PcmScanResult,
-    SourcePin,
+    FoundModule, ModuleScanResult, OperationResult, PcmRegion, PcmScanResult, SourcePin,
 };
-use crate::source::{ResolvedSource, SourceError};
-
-/// Resolve the source, returning the diagnostic to report rather than pushing
-/// it, so each scan keeps its own outcome shape.
-fn resolve(
-    source: &crate::normalize::NormalizedSource,
-    maximum_input_bytes: u64,
-    context: &ExecutionContext<'_>,
-) -> Result<ResolvedSource, Diagnostic> {
-    context
-        .resolve_source(source, maximum_input_bytes)
-        .map_err(|error| {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            Diagnostic::error(code, error.to_string())
-        })
-}
 
 pub(crate) fn pcm(
     request: &NormalizedPcmScan,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return OperationOutcome {
-                operation: OperationName::AudioPcmScan,
-                status: Status::Error,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let found = amiga_iff::scan_pcm(
         source.bytes(),
@@ -91,10 +57,7 @@ pub(crate) fn pcm(
     }
 
     let result = PcmScanResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         block: request.block as u64,
         minimum_length: request.minimum_length as u64,
         regions: found
@@ -110,35 +73,16 @@ pub(crate) fn pcm(
         region_total: total as u64,
         regions_truncated: truncated,
     };
-    OperationOutcome {
-        operation: OperationName::AudioPcmScan,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::AudioPcmScan(result)),
-    }
+    Ok((Status::Success, Some(OperationResult::AudioPcmScan(result))))
 }
 
 pub(crate) fn module(
     request: &NormalizedModuleScan,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return OperationOutcome {
-                operation: OperationName::AudioModuleScan,
-                status: Status::Error,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let found = amiga_iff::tracker::scan(source.bytes());
     events.emit(OperationEvent::Progress {
@@ -160,10 +104,7 @@ pub(crate) fn module(
     }
 
     let result = ModuleScanResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         modules: found
             .iter()
             .take(request.maximum_modules)
@@ -184,11 +125,8 @@ pub(crate) fn module(
         module_total: total as u64,
         modules_truncated: truncated,
     };
-    OperationOutcome {
-        operation: OperationName::AudioModuleScan,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::AudioModuleScan(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::AudioModuleScan(result)),
+    ))
 }

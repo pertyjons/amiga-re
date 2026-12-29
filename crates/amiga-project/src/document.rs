@@ -155,6 +155,20 @@ impl Source {
     pub const fn is_reproducible(&self) -> bool {
         self.provenance.is_media()
     }
+
+    /// Whether these are captured bytes whose notes do not say what produced
+    /// them.
+    ///
+    /// Whitespace is not an explanation: a caller that meant to compose a
+    /// sentence and composed nothing gets a refusal rather than a source whose
+    /// only provenance is a space.
+    pub(crate) fn is_unexplained_capture(&self) -> bool {
+        !self.is_reproducible()
+            && self
+                .notes
+                .as_deref()
+                .is_none_or(|notes| notes.trim().is_empty())
+    }
 }
 
 /// Where a source's bytes came from, and therefore what verifying one proves.

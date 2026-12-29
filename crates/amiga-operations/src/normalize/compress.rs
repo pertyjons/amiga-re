@@ -105,14 +105,13 @@ pub(super) fn normalize_powerpacker(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedPowerpacker, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
-    let maximum_output_bytes = normalize_output_bytes(
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
+    let maximum_output_bytes = normalize_count(
         arguments.maximum_output_bytes,
         limits.maximum_output_bytes(),
+        "maximum_output_bytes",
+        "bytes",
         diagnostics,
     )?;
     Ok(NormalizedPowerpacker {
@@ -137,34 +136,27 @@ pub(super) fn normalize_rle_xor(
 ) -> Result<NormalizedRleXor, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
     if !matches!(arguments.size_bytes, 0 | 2 | 4) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "size_bytes must be 0, 2, or 4; got {}",
-                    arguments.size_bytes
-                ),
-            )
-            .at("$.request.arguments.size_bytes"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.size_bytes",
+            format!(
+                "size_bytes must be 0, 2, or 4; got {}",
+                arguments.size_bytes
+            ),
+        ));
     }
     if arguments.size_includes_field && arguments.size_bytes == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "size_includes_field describes a size field the request says is absent",
-            )
-            .at("$.request.arguments.size_includes_field"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.size_includes_field",
+            "size_includes_field describes a size field the request says is absent",
+        ));
     }
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
-    let maximum_output_bytes = normalize_output_bytes(
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
+    let maximum_output_bytes = normalize_count(
         arguments.maximum_output_bytes,
         limits.maximum_output_bytes(),
+        "maximum_output_bytes",
+        "bytes",
         diagnostics,
     )?;
     Ok(NormalizedRleXor {

@@ -16,16 +16,17 @@
 //! exactly the case where the prefix runs out. `amiga_env::ChipRegisters` is 256
 //! words whatever the run does, and it is what this reads.
 
+use super::export::{Reviewed, ReviewedExport, file_digests};
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::BoundedSink;
 use crate::normalize::{NormalizedFrameCapture, NormalizedFrameCaptureExport, NormalizedMode};
-use crate::output::{DestinationError, PlannedOutput, WritePlan};
+use crate::output::DestinationKind;
 use crate::protocol::Status;
 use crate::request::OperationName;
 use crate::response::{
-    FrameCaptureExportResult, FrameCaptureResult, FrameInterval, FrameRegisters, OperationOutcome,
-    OperationResult,
+    FrameCaptureExportResult, FrameCaptureResult, FrameInterval, FrameRegisters, OperationResult,
 };
 
 /// The `$DFF000` offset of `COP1LC`, whose longword is the Copper list the
@@ -46,28 +47,14 @@ type Captured = (FrameCaptureResult, Vec<(String, Vec<u8>)>);
 pub(crate) fn capture(
     request: &NormalizedFrameCapture,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvFrameCapture,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match run_capture(request, context, &mut diagnostics, events, "frame.png") {
-        Ok((frame, _)) => outcome(
-            Status::Success,
-            diagnostics,
-            Some(OperationResult::EnvFrameCapture(frame)),
-        ),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let (frame, _) = run_capture(request, context, diagnostics, events, "frame.png")?;
+    Ok((
+        Status::Success,
+        Some(OperationResult::EnvFrameCapture(frame)),
+    ))
 }
 
 /// Run the recipe, then reconstruct the display it left.
@@ -288,175 +275,70 @@ fn warning_of(warning: &amiga_hw::DisplayWarning) -> Diagnostic {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
-
 pub(crate) fn capture_export(
     request: &NormalizedFrameCaptureExport,
     mode: &NormalizedMode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
+    digest: &str,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvFrameCaptureExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let destination = context.destinations().resolve(&request.destination)?;
 
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                DestinationError::Unavailable => DiagnosticCode::OutputDestinationUnavailable,
-                DestinationError::Unusable { .. } => DiagnosticCode::OutputDestinationUnusable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let (frame, images) = match run_capture(
+    let (frame, images) = run_capture(
         &request.capture,
         context,
-        &mut diagnostics,
+        diagnostics,
         events,
         &request.file_name,
-    ) {
-        Ok(captured) => captured,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    )?;
 
-    let files: Vec<PlannedOutput> = images
-        .iter()
-        .map(|(name, bytes)| PlannedOutput {
-            path: name.clone(),
-            size: bytes.len() as u64,
-            sha256: amiga_core::sha256(bytes),
-        })
-        .collect();
     // Several files, so the wider claim: these files, and still nothing else in a
-    // directory this toolkit does not own.
-    let plan = WritePlan::new(
-        &request.destination,
-        crate::output::DestinationKind::DirectoryContents,
-        request.policy,
-        files,
-        Vec::new(),
-    );
-    let result = |plan: WritePlan, committed| {
+    // directory this toolkit does not own. The manifest carries the recipe, not
+    // just the picture: a frame is only evidence beside the run that drew it and
+    // the registers that selected it.
+    let Reviewed {
+        status,
+        plan,
+        committed,
+    } = ReviewedExport {
+        mode,
+        subject: "frame",
+        destination: &request.destination,
+        directory: &destination,
+        file_name: &request.file_name,
+        kind: DestinationKind::DirectoryContents,
+        policy: request.policy,
+        files: images,
+    }
+    .write(diagnostics, |plan| {
+        serde_json::json!({
+            "format_version": 1,
+            "operation": OperationName::EnvFrameCaptureExport.as_str(),
+            "source": { "size": frame.source.size, "sha256": frame.source.sha256 },
+            "hunk": frame.hunk,
+            "entry": frame.entry,
+            "stop": frame.stop,
+            "width": frame.width,
+            "height": frame.height,
+            "planes": frame.planes,
+            "indices_sha256": frame.indices_sha256,
+            "pixel_sources_sha256": frame.pixel_sources_sha256,
+            "rgba_sha256": frame.rgba_sha256,
+            "registers": frame.registers,
+            "intervals": frame.intervals,
+            "normalized_request_sha256": digest,
+            "files": file_digests(plan),
+        })
+    })?;
+    Ok((
+        status,
         Some(OperationResult::EnvFrameCaptureExport(
             FrameCaptureExportResult {
-                frame: frame.clone(),
+                frame,
                 plan,
                 committed,
             },
-        ))
-    };
-
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "an export reached the handler in `read` mode".to_owned(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} no longer describes this frame, which now \
-                 has digest {}; review it again",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(plan, false));
-    }
-
-    // The recipe, not just the picture: a frame is only evidence beside the run
-    // that drew it and the registers that selected it.
-    let manifest = match serde_json::to_vec_pretty(&serde_json::json!({
-        "format_version": 1,
-        "operation": OperationName::EnvFrameCaptureExport.as_str(),
-        "source": { "size": frame.source.size, "sha256": frame.source.sha256 },
-        "hunk": frame.hunk,
-        "entry": frame.entry,
-        "stop": frame.stop,
-        "width": frame.width,
-        "height": frame.height,
-        "planes": frame.planes,
-        "indices_sha256": frame.indices_sha256,
-        "pixel_sources_sha256": frame.pixel_sources_sha256,
-        "rgba_sha256": frame.rgba_sha256,
-        "registers": frame.registers,
-        "intervals": frame.intervals,
-        "normalized_request_sha256": digest,
-        "files": plan
-            .files
-            .iter()
-            .map(|file| serde_json::json!({ "path": file.path, "sha256": file.sha256 }))
-            .collect::<Vec<_>>(),
-    })) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let staged = images
-        .into_iter()
-        .map(|(name, bytes)| amiga_core::PlannedFile {
-            path: std::path::PathBuf::from(name),
-            bytes,
-        })
-        .collect();
-    let write_plan = match amiga_core::ExtractionPlan::new(staged, Vec::new()) {
-        Ok(write_plan) => write_plan,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let manifest_name = format!("{}.manifest.json", request.file_name);
-    match write_plan.commit_into(
-        &destination,
-        request.policy.permits_replacement(),
-        &manifest_name,
-        &manifest,
-    ) {
-        Ok(_) => outcome(Status::Success, diagnostics, result(plan, true)),
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationRefused,
-                error.to_string(),
-            ));
-            outcome(Status::Error, diagnostics, result(plan, false))
-        }
-    }
+        )),
+    ))
 }

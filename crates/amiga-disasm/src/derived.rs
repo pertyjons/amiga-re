@@ -12,7 +12,7 @@ use m68000::isa::Isa;
 
 use crate::constants::ValueOptions;
 use crate::control_flow::{ControlFlowAnalysis, DecodedInstruction, OperandAddress, OperandRole};
-use crate::globals::{AccessKind, OperandCoverage, for_each_operand_access, sign_extend_word};
+use crate::globals::{AccessKind, for_each_access, increment_bytes, sign_extend_word};
 
 /// The effective address inferred for an indirect memory access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,25 +56,19 @@ pub fn derived_accesses(
             registers = [None; 8];
         }
 
-        let isa = Isa::from(decoded.instruction.opcode);
-        let coverage =
-            for_each_operand_access(isa, decoded.instruction.operands, |mode, size, kind| {
-                let Some((register, target)) = resolve(mode, size, &mut registers) else {
-                    return;
-                };
-                found.push(DerivedAccess {
-                    site: *site,
-                    register,
-                    target,
-                    size,
-                    kind,
-                });
+        let isa = decoded.isa();
+        for_each_access(decoded, |mode, size, kind| {
+            let Some((register, target)) = resolve(mode, size, &mut registers) else {
+                return;
+            };
+            found.push(DerivedAccess {
+                site: *site,
+                register,
+                target,
+                size,
+                kind,
             });
-        debug_assert_eq!(
-            coverage,
-            OperandCoverage::Complete,
-            "an operand form this classifier does not name contributes no access at all"
-        );
+        });
 
         transfer(analysis, decoded, &mut registers, options);
         if clobbers_tracked_registers(isa) {
@@ -93,23 +87,18 @@ fn resolve(
     match mode {
         AddressingMode::Ari(register) => Some((
             register,
-            registers[usize::from(register)]
-                .map(DerivedTarget::Exact)
-                .unwrap_or(DerivedTarget::Unknown),
+            registers[usize::from(register)].map_or(DerivedTarget::Unknown, DerivedTarget::Exact),
         )),
         AddressingMode::Ariwd(register, displacement) => Some((
             register,
             registers[usize::from(register)]
                 .and_then(|base| add_signed(base, i32::from(displacement)))
-                .map(DerivedTarget::Exact)
-                .unwrap_or(DerivedTarget::Unknown),
+                .map_or(DerivedTarget::Unknown, DerivedTarget::Exact),
         )),
         AddressingMode::Ariwpo(register) => {
             let bytes = increment_bytes(register, size);
             let slot = &mut registers[usize::from(register)];
-            let target = (*slot)
-                .map(DerivedTarget::Exact)
-                .unwrap_or(DerivedTarget::Unknown);
+            let target = (*slot).map_or(DerivedTarget::Unknown, DerivedTarget::Exact);
             *slot = slot.and_then(|address| address.checked_add(bytes));
             Some((register, target))
         }
@@ -119,9 +108,7 @@ fn resolve(
             *slot = slot.and_then(|address| address.checked_sub(bytes));
             Some((
                 register,
-                (*slot)
-                    .map(DerivedTarget::Exact)
-                    .unwrap_or(DerivedTarget::Unknown),
+                (*slot).map_or(DerivedTarget::Unknown, DerivedTarget::Exact),
             ))
         }
         AddressingMode::Ariwi8(register, extension) => {
@@ -131,15 +118,6 @@ fn resolve(
             Some((register, target))
         }
         _ => None,
-    }
-}
-
-fn increment_bytes(register: u8, size: Option<u8>) -> u32 {
-    // Byte accesses through A7 keep the stack word-aligned on MC68000.
-    if register == 7 && size == Some(1) {
-        2
-    } else {
-        u32::from(size.unwrap_or(1))
     }
 }
 
@@ -169,7 +147,7 @@ fn transfer(
     registers: &mut [Option<u32>; 8],
     options: ValueOptions,
 ) {
-    let isa = Isa::from(decoded.instruction.opcode);
+    let isa = decoded.isa();
     match decoded.instruction.operands {
         Operands::RegisterEffectiveAddress(destination, source) if isa == Isa::Lea => {
             registers[usize::from(destination)] =

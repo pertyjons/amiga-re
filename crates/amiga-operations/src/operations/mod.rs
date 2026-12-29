@@ -1,4 +1,12 @@
 //! One module per operation. Modules are added as their operation migrates.
+//!
+//! A handler answers only what its operation found. Naming the operation,
+//! echoing the request digest and carrying the diagnostics are the router's,
+//! because they are the same for every one of them.
+
+use crate::diagnostics::Diagnostic;
+use crate::protocol::Status;
+use crate::response::OperationResult;
 
 pub(crate) mod address_references;
 pub(crate) mod address_resolve;
@@ -19,6 +27,7 @@ pub(crate) mod code_globals;
 pub(crate) mod compress;
 pub(crate) mod container_extract;
 pub(crate) mod copper_references;
+pub(crate) mod export;
 pub(crate) mod frame;
 pub(crate) mod graphics_detect;
 pub(crate) mod graphics_scan;
@@ -44,3 +53,22 @@ pub(crate) mod state;
 pub(crate) mod strings_scan;
 pub(crate) mod table_decode;
 pub(crate) mod table_summarize;
+
+/// What a handler answers: a status and its result, or the one diagnostic that
+/// says why the request failed.
+///
+/// An outcome that is not a success but still has something to say — a stale
+/// plan, a contradicted project — is an `Ok` whose diagnostics the handler has
+/// already recorded.
+pub(crate) type Answer = Result<(Status, Option<OperationResult>), Diagnostic>;
+
+/// Lowercase hex, the encoding every byte string in a response uses.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        // Writing to a String cannot fail.
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}

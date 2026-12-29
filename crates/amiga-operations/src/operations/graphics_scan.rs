@@ -17,37 +17,16 @@
 //! it. That is the call `env.boot.trace` made and for the same reason: a name is
 //! hardware knowledge, not configuration.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedCopperDecode, NormalizedCopperScan, NormalizedPaletteScan};
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
     CopperBitplanePointer, CopperDecodeResult, CopperInstruction, CopperListSummary, CopperOp,
-    CopperPalette, CopperScanResult, OperationOutcome, OperationResult, PaletteScanResult,
-    PaletteTable, SourcePin,
+    CopperPalette, CopperScanResult, OperationResult, PaletteScanResult, PaletteTable, SourcePin,
 };
-use crate::source::{ResolvedSource, SourceError};
-
-/// Resolve the source, returning the diagnostic to report rather than pushing
-/// it, so each scan keeps its own outcome shape.
-fn resolve(
-    source: &crate::normalize::NormalizedSource,
-    maximum_input_bytes: u64,
-    context: &ExecutionContext<'_>,
-) -> Result<ResolvedSource, Diagnostic> {
-    context
-        .resolve_source(source, maximum_input_bytes)
-        .map_err(|error| {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            Diagnostic::error(code, error.to_string())
-        })
-}
 
 /// One decoded instruction in the response's vocabulary.
 ///
@@ -104,30 +83,13 @@ pub(crate) fn as_response_op(instruction: &amiga_hw::CopperInstruction) -> Coppe
     }
 }
 
-fn refused(name: OperationName, diagnostics: Vec<Diagnostic>, digest: String) -> OperationOutcome {
-    OperationOutcome {
-        operation: name,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    }
-}
-
 pub(crate) fn palette(
     request: &NormalizedPaletteScan,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return refused(OperationName::GraphicsPaletteScan, diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let found = amiga_hw::palette::scan(source.bytes(), request.minimum_colours);
     events.emit(OperationEvent::Progress {
@@ -149,10 +111,7 @@ pub(crate) fn palette(
     }
 
     let result = PaletteScanResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         minimum_colours: request.minimum_colours as u64,
         tables: found
             .iter()
@@ -166,29 +125,19 @@ pub(crate) fn palette(
         table_total: total as u64,
         tables_truncated: truncated,
     };
-    OperationOutcome {
-        operation: OperationName::GraphicsPaletteScan,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::GraphicsPaletteScan(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::GraphicsPaletteScan(result)),
+    ))
 }
 
 pub(crate) fn copper_scan(
     request: &NormalizedCopperScan,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return refused(OperationName::HardwareCopperScan, diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     let found = amiga_hw::scan(source.bytes());
     events.emit(OperationEvent::Progress {
@@ -210,10 +159,7 @@ pub(crate) fn copper_scan(
     }
 
     let result = CopperScanResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         lists: found
             .iter()
             .take(request.maximum_lists)
@@ -247,42 +193,29 @@ pub(crate) fn copper_scan(
         list_total: total as u64,
         lists_truncated: truncated,
     };
-    OperationOutcome {
-        operation: OperationName::HardwareCopperScan,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::HardwareCopperScan(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::HardwareCopperScan(result)),
+    ))
 }
 
 pub(crate) fn copper_decode(
     request: &NormalizedCopperDecode,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match resolve(&request.source, request.maximum_input_bytes, context) {
-        Ok(source) => source,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return refused(OperationName::HardwareCopperDecode, diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
     if u64::from(request.offset) > source.size() {
-        diagnostics.push(
-            Diagnostic::error(
-                DiagnosticCode::SourceRangeOutsideSource,
-                format!(
-                    "offset {:#x} is past the end of the {}-byte source",
-                    request.offset,
-                    source.size()
-                ),
-            )
-            .at("$.request.arguments.offset"),
-        );
-        return refused(OperationName::HardwareCopperDecode, diagnostics, digest);
+        return Err(Diagnostic::error(
+            DiagnosticCode::SourceRangeOutsideSource,
+            format!(
+                "offset {:#x} is past the end of the {}-byte source",
+                request.offset,
+                source.size()
+            ),
+        )
+        .at("$.request.arguments.offset"));
     }
 
     let found = amiga_hw::copper::decode(source.bytes(), request.offset as usize);
@@ -305,10 +238,7 @@ pub(crate) fn copper_decode(
     }
 
     let result = CopperDecodeResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         offset: request.offset,
         instructions: found
             .iter()
@@ -318,11 +248,8 @@ pub(crate) fn copper_decode(
         instruction_total: total as u64,
         instructions_truncated: truncated,
     };
-    OperationOutcome {
-        operation: OperationName::HardwareCopperDecode,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::HardwareCopperDecode(result)),
-    }
+    Ok((
+        Status::Success,
+        Some(OperationResult::HardwareCopperDecode(result)),
+    ))
 }

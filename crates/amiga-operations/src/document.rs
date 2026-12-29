@@ -7,6 +7,7 @@
 use serde::Serialize;
 
 use crate::diagnostics::Diagnostic;
+use crate::operations::hex;
 use crate::protocol::{PROTOCOL_VERSION, Status};
 use crate::request::OperationName;
 use crate::response::{
@@ -301,14 +302,12 @@ impl From<&BitmapDecodeResult> for BitmapDecodeDocument {
             width: result.width,
             height: result.height,
             planes: result.planes,
-            indices: hex_encode(&result.indices),
+            indices: hex(&result.indices),
             opaque: result.opaque.as_ref().map(|mask| {
-                hex_encode(
-                    &mask
-                        .iter()
-                        .map(|opaque| u8::from(*opaque))
-                        .collect::<Vec<u8>>(),
-                )
+                hex(&mask
+                    .iter()
+                    .map(|opaque| u8::from(*opaque))
+                    .collect::<Vec<u8>>())
             }),
         }
     }
@@ -316,16 +315,6 @@ impl From<&BitmapDecodeResult> for BitmapDecodeDocument {
 
 /// Lowercase hex, written here rather than pulled in as a dependency: the
 /// crate needs exactly this and nothing else the encoding crates offer.
-fn hex_encode(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        // Writing to a String cannot fail.
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
-
 impl From<&OperationResult> for ResultDocument {
     fn from(result: &OperationResult) -> Self {
         match result {

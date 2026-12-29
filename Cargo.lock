@@ -39,7 +39,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "amiga-adf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-core",
  "hex",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-analysis"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-adf",
  "amiga-core",
@@ -64,14 +64,14 @@ dependencies = [
 
 [[package]]
 name = "amiga-compress"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "amiga-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "hex",
  "serde",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-disasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-core",
  "amiga-hw",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-env"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-adf",
  "amiga-core",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-hunk"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-core",
  "thiserror",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-hw"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-core",
  "png",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-iff"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-compress",
  "amiga-core",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-lha"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-core",
  "delharc",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-operations"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-adf",
  "amiga-analysis",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-project"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-core",
  "jsonschema",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "amiga-re-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "amiga-analysis",
  "amiga-core",

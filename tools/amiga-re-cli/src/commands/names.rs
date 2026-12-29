@@ -262,18 +262,13 @@ impl ProjectNames {
                     | amiga_project::document::Annotation::Variable { name, .. } => name,
                     _ => continue,
                 };
-                match annotation.target() {
+                let location = match annotation.target() {
                     Some(amiga_project::document::Target::Hunk {
                         image_id: owner,
                         hunk,
                         offset,
                         ..
-                    }) if *owner == image_id => {
-                        names.by_offset.insert((*hunk, *offset), name.clone());
-                        if let Some(signature) = signature {
-                            names.signatures.insert((*hunk, *offset), signature);
-                        }
-                    }
+                    }) if *owner == image_id => Some((*hunk, *offset)),
                     // A runtime target is converted through its own named load
                     // map, never through the `--base` this run happens to use:
                     // the same executable loaded high and loaded low are both
@@ -284,14 +279,7 @@ impl ProjectNames {
                         address,
                         ..
                     }) if *owner == image_id => {
-                        if let Some((hunk, offset)) =
-                            index.to_hunk_offset(&image_id, load_map_id, address)
-                        {
-                            names.by_offset.insert((hunk, offset), name.clone());
-                            if let Some(signature) = signature {
-                                names.signatures.insert((hunk, offset), signature);
-                            }
-                        }
+                        index.to_hunk_offset(&image_id, load_map_id, address)
                     }
                     Some(amiga_project::document::Target::BaseRegister {
                         image_id: owner,
@@ -302,8 +290,15 @@ impl ProjectNames {
                         names
                             .globals
                             .insert((base_register.clone(), *displacement), name.clone());
+                        None
                     }
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(location) = location {
+                    names.by_offset.insert(location, name.clone());
+                    if let Some(signature) = signature {
+                        names.signatures.insert(location, signature);
+                    }
                 }
             }
         }

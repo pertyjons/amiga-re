@@ -7,44 +7,21 @@
 //! in the response explains. Filtering first and capping second makes the
 //! reported total mean what it says.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedStringsScan;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{
-    FoundString, OperationOutcome, OperationResult, SourcePin, StringsScanResult,
-};
-use crate::source::SourceError;
+use crate::response::{FoundString, OperationResult, SourcePin, StringsScanResult};
 
 pub(crate) fn run(
     request: &NormalizedStringsScan,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisStringsScan,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     // Parsing the image only when a hunk was named: a data file that is not a
     // HUNK executable is a perfectly ordinary thing to scan, and refusing it
@@ -52,19 +29,10 @@ pub(crate) fn run(
     let region: &[u8] = match request.hunk {
         None => source.bytes(),
         Some(index) => {
-            let executable = match amiga_hunk::Executable::parse(source.bytes()) {
-                Ok(executable) => executable,
-                Err(error) => {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            DiagnosticCode::AnalysisHunkUnreadable,
-                            error.to_string(),
-                        )
-                        .at("$.request.arguments.hunk"),
-                    );
-                    return outcome(Status::Error, diagnostics, None);
-                }
-            };
+            let executable = amiga_hunk::Executable::parse(source.bytes()).map_err(|error| {
+                Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
+                    .at("$.request.arguments.hunk")
+            })?;
             match executable.segment(index) {
                 Some(segment) => {
                     // Borrowed from the source, not the executable, so the
@@ -74,23 +42,19 @@ pub(crate) fn run(
                     match source.bytes().get(start..end) {
                         Some(bytes) => bytes,
                         None => {
-                            diagnostics.push(Diagnostic::error(
+                            return Err(Diagnostic::error(
                                 DiagnosticCode::AnalysisHunkUnreadable,
                                 format!("hunk {index}'s bytes lie outside the source"),
                             ));
-                            return outcome(Status::Error, diagnostics, None);
                         }
                     }
                 }
                 None => {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            format!("the image has no hunk {index}"),
-                        )
-                        .at("$.request.arguments.hunk"),
-                    );
-                    return outcome(Status::Error, diagnostics, None);
+                    return Err(Diagnostic::error(
+                        DiagnosticCode::RequestArgumentOutOfRange,
+                        format!("the image has no hunk {index}"),
+                    )
+                    .at("$.request.arguments.hunk"));
                 }
             }
         }
@@ -127,10 +91,7 @@ pub(crate) fn run(
     }
 
     let result = StringsScanResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         scanned_bytes: region.len() as u64,
         strings: matching
@@ -144,9 +105,8 @@ pub(crate) fn run(
         string_total: total as u64,
         strings_truncated: truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisStringsScan(result)),
-    )
+    ))
 }

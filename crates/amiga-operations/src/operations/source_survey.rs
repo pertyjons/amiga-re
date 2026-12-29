@@ -1,37 +1,20 @@
 //! `source.survey` — classify a source into ordered typed regions.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedSourceSurvey;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{OperationOutcome, OperationResult, SourcePin, SourceSurveyResult};
-use crate::source::SourceError;
+use crate::response::{OperationResult, SourcePin, SourceSurveyResult};
 
 pub(crate) fn run(
     request: &NormalizedSourceSurvey,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                source_error_code(&error),
-                error.to_string(),
-            ));
-            return OperationOutcome {
-                operation: OperationName::SourceSurvey,
-                status: Status::Error,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
     // Phase boundaries the operation itself controls, so the order is
     // deterministic without the locators having to report anything.
@@ -52,13 +35,7 @@ pub(crate) fn run(
     ) {
         Ok(survey) => survey,
         Err(amiga_core::Cancelled) => {
-            return OperationOutcome {
-                operation: OperationName::SourceSurvey,
-                status: Status::Cancelled,
-                diagnostics,
-                normalized_request_sha256: Some(digest),
-                result: None,
-            };
+            return Ok((Status::Cancelled, None));
         }
     };
     events.emit(OperationEvent::Progress {
@@ -86,28 +63,14 @@ pub(crate) fn run(
         diagnostics.push(diagnostic);
     }
 
-    OperationOutcome {
-        operation: OperationName::SourceSurvey,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::SourceSurvey(SourceSurveyResult {
-            source: SourcePin {
-                size: source.size(),
-                sha256: source.sha256().to_owned(),
-            },
+    Ok((
+        Status::Success,
+        Some(OperationResult::SourceSurvey(SourceSurveyResult {
+            source: SourcePin::of(&source),
             regions,
             region_total,
             regions_truncated,
             copper_lists: survey.copper_lists,
         })),
-    }
-}
-
-const fn source_error_code(error: &SourceError) -> DiagnosticCode {
-    match error {
-        SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-        SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-        SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-    }
+    ))
 }

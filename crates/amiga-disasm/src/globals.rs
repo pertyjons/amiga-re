@@ -81,33 +81,24 @@ pub fn global_accesses(
     let library_registers = library_registers(analysis);
     let mut found = Vec::new();
     for (site, decoded) in &analysis.instructions {
-        let isa = Isa::from(decoded.instruction.opcode);
         let constant = constant_write(analysis, decoded, image_origin);
         let library_source = library_base_source(
             decoded.instruction.operands,
             &decoded.owners,
             &library_registers,
         );
-        let coverage =
-            for_each_operand_access(isa, decoded.instruction.operands, |mode, size, kind| {
-                if let Some(offset) = displacement(mode, base_register) {
-                    found.push(GlobalAccess {
-                        site: *site,
-                        offset,
-                        size,
-                        kind,
-                        value: constant
-                            .filter(|(destination, _)| *destination == mode)
-                            .map(|(_, value)| value),
-                        library_base: library_source == Some(mode),
-                    });
-                }
-            });
-        debug_assert_eq!(
-            coverage,
-            OperandCoverage::Complete,
-            "an operand form this classifier does not name contributes no access at all"
-        );
+        for_each_access(decoded, |mode, size, kind| {
+            if let Some(offset) = displacement(mode, base_register) {
+                found.push(GlobalAccess {
+                    site: *site,
+                    offset,
+                    size,
+                    kind,
+                    value: written_to(constant, mode),
+                    library_base: library_source == Some(mode),
+                });
+            }
+        });
     }
     found
 }
@@ -125,42 +116,33 @@ pub fn absolute_accesses(
     let library_registers = library_registers(analysis);
     let mut found = Vec::new();
     for (site, decoded) in &analysis.instructions {
-        let isa = Isa::from(decoded.instruction.opcode);
         let constant = constant_write(analysis, decoded, Some(load));
         let library_source = library_base_source(
             decoded.instruction.operands,
             &decoded.owners,
             &library_registers,
         );
-        let coverage =
-            for_each_operand_access(isa, decoded.instruction.operands, |mode, opsize, kind| {
-                if let AddressingMode::AbsLong(encoded) = mode
-                    && let Some(address) = absolute_address(
-                        analysis,
-                        decoded,
-                        encoded,
-                        OperandRole::for_access(decoded.instruction.operands, kind),
-                        load,
-                        size,
-                    )
-                {
-                    found.push(AbsoluteAccess {
-                        site: *site,
-                        address,
-                        size: opsize,
-                        kind,
-                        value: constant
-                            .filter(|(destination, _)| *destination == mode)
-                            .map(|(_, value)| value),
-                        library_base: library_source == Some(mode),
-                    });
-                }
-            });
-        debug_assert_eq!(
-            coverage,
-            OperandCoverage::Complete,
-            "an operand form this classifier does not name contributes no access at all"
-        );
+        for_each_access(decoded, |mode, opsize, kind| {
+            if let AddressingMode::AbsLong(encoded) = mode
+                && let Some(address) = absolute_address(
+                    analysis,
+                    decoded,
+                    encoded,
+                    OperandRole::for_access(decoded.instruction.operands, kind),
+                    load,
+                    size,
+                )
+            {
+                found.push(AbsoluteAccess {
+                    site: *site,
+                    address,
+                    size: opsize,
+                    kind,
+                    value: written_to(constant, mode),
+                    library_base: library_source == Some(mode),
+                });
+            }
+        });
     }
     found
 }
@@ -215,13 +197,23 @@ fn library_base_source(
     }
 }
 
+/// The constant [`constant_write`] found, if it is what lands in `mode`.
+pub(crate) fn written_to(
+    constant: Option<(AddressingMode, u32)>,
+    mode: AddressingMode,
+) -> Option<u32> {
+    constant
+        .filter(|(destination, _)| *destination == mode)
+        .map(|(_, value)| value)
+}
+
 /// A destination and the constant value an instruction stores there.
 pub(crate) fn constant_write(
     analysis: &ControlFlowAnalysis,
     decoded: &DecodedInstruction,
     image_origin: Option<u32>,
 ) -> Option<(AddressingMode, u32)> {
-    let isa = Isa::from(decoded.instruction.opcode);
+    let isa = decoded.isa();
     match decoded.instruction.operands {
         Operands::SizeEffectiveAddressEffectiveAddress(
             size,
@@ -284,6 +276,30 @@ pub(crate) enum OperandCoverage {
 /// a hunk instead of the high end of the address space.
 pub(crate) const fn sign_extend_word(address: u16) -> u32 {
     address as i16 as i32 as u32
+}
+
+/// How far a postincrement or predecrement access of `size` moves `register`.
+pub(crate) fn increment_bytes(register: u8, size: Option<u8>) -> u32 {
+    // Byte accesses through A7 keep the stack word-aligned on MC68000.
+    if register == 7 && size == Some(1) {
+        2
+    } else {
+        u32::from(size.unwrap_or(1))
+    }
+}
+
+/// [`for_each_operand_access`] over one decoded instruction, for a walk whose
+/// findings would be silently short if an operand form went unclassified.
+pub(crate) fn for_each_access(
+    decoded: &DecodedInstruction,
+    push: impl FnMut(AddressingMode, Option<u8>, AccessKind),
+) {
+    let coverage = for_each_operand_access(decoded.isa(), decoded.instruction.operands, push);
+    debug_assert_eq!(
+        coverage,
+        OperandCoverage::Complete,
+        "an operand form this classifier does not name contributes no access at all"
+    );
 }
 
 /// Invoke `push` for every memory effective-address operand an instruction
@@ -798,7 +814,7 @@ mod tests {
         let decoded = &analysis.instructions[&0];
         let mut found = Vec::new();
         let coverage = for_each_operand_access(
-            Isa::from(decoded.instruction.opcode),
+            decoded.isa(),
             decoded.instruction.operands,
             |mode, size, kind| found.push((mode, size, kind)),
         );

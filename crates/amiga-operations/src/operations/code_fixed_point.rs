@@ -16,52 +16,25 @@
 //! scale records where a register acquires a known Q. A caller reading a
 //! routine wants all three at the offsets they happen.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedCodeFixedPoint;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
     ClampHint, ClampKind, CodeFixedPointResult, FixedPointHint, FixedPointKind, FixedPointScale,
-    OperationOutcome, OperationResult, SourcePin,
+    OperationResult, SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedCodeFixedPoint,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisCodeFixedPoint,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-    let hunk = match super::code::locate(source.bytes(), request.hunk, &request.entries) {
-        Ok(hunk) => hunk,
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
+    let hunk = super::code::locate(source.bytes(), request.hunk, &request.entries)?;
     let analysis = hunk.analyze(&request.entries, request.origin);
     events.emit(OperationEvent::Progress {
         phase: "scan_fixed_point",
@@ -84,10 +57,7 @@ pub(crate) fn run(
     }
 
     let result = CodeFixedPointResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         hunk: request.hunk,
         origin: request.origin,
         entries: request.entries.clone(),
@@ -136,9 +106,8 @@ pub(crate) fn run(
         scale_total: scale_total as u64,
         truncated,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisCodeFixedPoint(result)),
-    )
+    ))
 }

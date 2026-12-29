@@ -153,30 +153,22 @@ fn decode_inner(
     }
 
     // Leading size field, after the inline marker where there is one.
-    let declared_size = match params.size_bytes {
-        2 => {
+    let declared_size = match usize::from(params.size_bytes) {
+        0 => None,
+        width => {
             let field = stream
-                .get(cursor..cursor + 2)
+                .get(cursor..cursor + width)
                 .ok_or(RleXorError::Truncated {
                     what: "size field",
                     offset: cursor,
                 })?;
-            let value = u32::from(u16::from_be_bytes([field[0], field[1]]));
-            cursor += 2;
-            Some(value)
+            cursor += width;
+            Some(
+                field
+                    .iter()
+                    .fold(0_u32, |value, byte| (value << 8) | u32::from(*byte)),
+            )
         }
-        4 => {
-            let field = stream
-                .get(cursor..cursor + 4)
-                .ok_or(RleXorError::Truncated {
-                    what: "size field",
-                    offset: cursor,
-                })?;
-            let value = u32::from_be_bytes([field[0], field[1], field[2], field[3]]);
-            cursor += 4;
-            Some(value)
-        }
-        _ => None,
     };
     // A field that counts itself declares the output plus its own width, so the
     // output it states is the difference. Reported as the output size either

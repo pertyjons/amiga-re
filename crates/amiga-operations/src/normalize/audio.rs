@@ -190,11 +190,8 @@ pub(super) fn normalize_audio_sample(
         "waveform buckets",
         diagnostics,
     )?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     Ok(NormalizedAudioSample {
         source,
         offset: arguments.offset.unwrap_or(0),
@@ -215,22 +212,16 @@ pub(super) fn normalize_pcm(
 ) -> Result<NormalizedPcm, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
     if arguments.length == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "length must be at least one sample",
-            )
-            .at("$.request.arguments.length"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.length",
+            "length must be at least one sample",
+        ));
     }
     if arguments.sample_rate == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "sample_rate must be at least 1 Hz; every consumer divides by it",
-            )
-            .at("$.request.arguments.sample_rate"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.sample_rate",
+            "sample_rate must be at least 1 Hz; every consumer divides by it",
+        ));
     }
     let maximum_buckets = normalize_count(
         arguments.maximum_buckets.or(Some(DEFAULT_WAVEFORM_BUCKETS)),
@@ -239,11 +230,8 @@ pub(super) fn normalize_pcm(
         "waveform buckets",
         diagnostics,
     )?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     Ok(NormalizedPcm {
         source,
         offset: arguments.offset,
@@ -261,11 +249,8 @@ pub(super) fn normalize_module(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedModule, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
-    let maximum_input_bytes = normalize_input_bytes(
-        arguments.maximum_input_bytes,
-        limits.maximum_input_bytes(),
-        diagnostics,
-    )?;
+    let maximum_input_bytes =
+        normalize_input_bytes(arguments.maximum_input_bytes, limits, diagnostics)?;
     Ok(NormalizedModule {
         source,
         offset: arguments.offset.unwrap_or(0),
@@ -291,25 +276,11 @@ pub(super) fn sample_export(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let decode = normalize_audio_sample(&arguments.decode, limits, diagnostics)?;
-    let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
-    let file_name = arguments
-        .file_name
-        .clone()
-        .unwrap_or_else(|| DEFAULT_SAMPLE_FILE_NAME.to_owned());
-    if DestinationName::parse(&file_name).is_err() || file_name.contains('/') {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestSourceNameInvalid,
-                "file_name must be one relative path component",
-            )
-            .at("$.request.arguments.file_name"),
-        ]);
-    }
+    let (destination, file_name) = normalize_single_file_destination(
+        &arguments.destination,
+        arguments.file_name.as_deref(),
+        DEFAULT_SAMPLE_FILE_NAME,
+    )?;
 
     Ok(NormalizedOperation::AudioSampleExport(
         NormalizedAudioSampleExport {
@@ -332,14 +303,11 @@ pub(super) fn pcm_scan(
     // statistic that separates a waveform from noise — would be
     // undefined for every block and every region would score the same.
     if block < 2 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "block must be at least 2; a single byte has no step between samples \
-                 to measure",
-            )
-            .at("$.request.arguments.block"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.block",
+            "block must be at least 2; a single byte has no step between samples \
+             to measure",
+        ));
     }
     Ok(NormalizedOperation::AudioPcmScan(NormalizedPcmScan {
         source: normalize_source(&arguments.source)?,
@@ -356,7 +324,7 @@ pub(super) fn pcm_scan(
         )?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     }))
@@ -379,7 +347,7 @@ pub(super) fn module_scan(
         )?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     }))

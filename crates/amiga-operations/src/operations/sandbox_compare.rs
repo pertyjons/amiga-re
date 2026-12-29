@@ -13,17 +13,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedSandboxCompare;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    CompareDifference, ComparedRecord, DivergentStep, OperationOutcome, OperationResult,
-    SandboxCallResult, SandboxCompareResult, TraceComparison, TraceDivergence,
+    CompareDifference, ComparedRecord, DivergentStep, OperationResult, SandboxCallResult,
+    SandboxCompareResult, TraceComparison, TraceDivergence,
 };
-use crate::source::SourceError;
 
 /// Compare a field across every record, listing it when they disagree.
 ///
@@ -93,34 +92,16 @@ fn display_name(source: &crate::normalize::NormalizedSource) -> String {
 pub(crate) fn run(
     request: &NormalizedSandboxCompare,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::EnvSandboxCompare,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
+) -> Answer {
     let mut records = Vec::with_capacity(request.records.len());
     let mut described = Vec::with_capacity(request.records.len());
     for (index, name) in request.records.iter().enumerate() {
         let at = format!("$.request.arguments.records[{index}]");
-        let source = match context.resolve_source(name, request.maximum_input_bytes) {
-            Ok(source) => source,
-            Err(error) => {
-                let code = match error {
-                    SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                    SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                    SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-                };
-                diagnostics.push(Diagnostic::error(code, error.to_string()).at(at));
-                return outcome(Status::Error, diagnostics, None);
-            }
-        };
+        let source = context
+            .resolve_source(name, request.maximum_input_bytes)
+            .map_err(|error| Diagnostic::from(error).at(at.clone()))?;
         // A record this build cannot read as its own record type is **refused**
         // rather than compared. `SandboxCallResult` is a closed shape: a record
         // from a build that added a field fails on the unknown one, and one from
@@ -128,23 +109,18 @@ pub(crate) fn run(
         // what stands in for a version stamp the record does not carry, and it
         // is the whole point — a textual diff of two records this build does not
         // understand would still produce a plausible-looking answer.
-        let record: SandboxCallResult = match serde_json::from_slice(source.bytes()) {
-            Ok(record) => record,
-            Err(error) => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!(
-                            "{} is not an env.sandbox.call record this build can read: \
-                             {error}",
-                            name.canonical()
-                        ),
-                    )
-                    .at(at),
-                );
-                return outcome(Status::Error, diagnostics, None);
-            }
-        };
+        let record: SandboxCallResult =
+            serde_json::from_slice(source.bytes()).map_err(|error| {
+                Diagnostic::error(
+                    DiagnosticCode::RequestArgumentOutOfRange,
+                    format!(
+                        "{} is not an env.sandbox.call record this build can read: \
+                         {error}",
+                        name.canonical()
+                    ),
+                )
+                .at(at)
+            })?;
         described.push(ComparedRecord {
             name: display_name(name),
             sha256: amiga_core::sha256(source.bytes()),
@@ -341,9 +317,8 @@ pub(crate) fn run(
         .windows(2)
         .all(|pair| pair[0].source.sha256 == pair[1].source.sha256);
 
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::EnvSandboxCompare(SandboxCompareResult {
             records: described,
             same_source,
@@ -356,7 +331,7 @@ pub(crate) fn run(
             first_divergence,
             trace_comparison,
         })),
-    )
+    ))
 }
 
 /// Walk the retained traces in lockstep and report the first step at which the

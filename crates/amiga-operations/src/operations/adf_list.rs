@@ -2,53 +2,27 @@
 
 use std::path::{Component, Path};
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedAdfList;
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    AdfEntry, AdfEntryKind, AdfListResult, AdfVolume, OperationOutcome, OperationResult, SourcePin,
+    AdfEntry, AdfEntryKind, AdfListResult, AdfVolume, OperationResult, SourcePin,
 };
-use crate::source::SourceError;
 
 pub(crate) fn run(
     request: &NormalizedAdfList,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let failed = |diagnostics: Vec<Diagnostic>| OperationOutcome {
-        operation: OperationName::ContainerAdfList,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result: None,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                source_error_code(&error),
-                error.to_string(),
-            ));
-            return failed(diagnostics);
-        }
-    };
-
-    let image = match amiga_adf::Image::open(source.bytes()) {
-        Ok(image) => image,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ContainerAdfUnreadable,
-                error.to_string(),
-            ));
-            return failed(diagnostics);
-        }
-    };
+    let image = amiga_adf::Image::open(source.bytes()).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::ContainerAdfUnreadable, error.to_string())
+    })?;
 
     events.emit(OperationEvent::Progress {
         phase: "open_volume",
@@ -98,16 +72,10 @@ pub(crate) fn run(
         ));
     }
 
-    OperationOutcome {
-        operation: OperationName::ContainerAdfList,
-        status: Status::Success,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ContainerAdfList(AdfListResult {
-            source: SourcePin {
-                size: source.size(),
-                sha256: source.sha256().to_owned(),
-            },
+    Ok((
+        Status::Success,
+        Some(OperationResult::ContainerAdfList(AdfListResult {
+            source: SourcePin::of(&source),
             volume: AdfVolume {
                 name: image.volume_name().to_owned(),
                 filesystem: filesystem_name(image.filesystem()),
@@ -118,7 +86,7 @@ pub(crate) fn run(
             entry_total,
             entries_truncated,
         })),
-    }
+    ))
 }
 
 /// Render a walked path as a volume-relative, `/`-separated string.
@@ -160,13 +128,5 @@ const fn tolerated_code(kind: amiga_adf::WarningKind) -> DiagnosticCode {
         amiga_adf::WarningKind::EmptyFileWithDataPointer => {
             DiagnosticCode::ContainerAdfEmptyFileWithDataPointer
         }
-    }
-}
-
-const fn source_error_code(error: &SourceError) -> DiagnosticCode {
-    match error {
-        SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-        SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-        SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
     }
 }

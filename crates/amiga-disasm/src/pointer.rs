@@ -33,7 +33,7 @@ use m68000::isa::Isa;
 use crate::control_flow::ControlFlowAnalysis;
 use crate::derived::{clobbers_tracked_registers, reset_sites};
 use crate::globals::{
-    AccessKind, OperandCoverage, constant_write, for_each_operand_access, sign_extend_word,
+    AccessKind, constant_write, for_each_access, increment_bytes, sign_extend_word, written_to,
 };
 
 /// Where the block being written into lives in the address space, for a routine
@@ -132,36 +132,28 @@ pub fn pointer_relative_writes(
             offsets = [None; 8];
         }
 
-        let isa = Isa::from(decoded.instruction.opcode);
+        let isa = decoded.isa();
         let constant = constant_write(analysis, decoded, image_origin);
-        let coverage =
-            for_each_operand_access(isa, decoded.instruction.operands, |mode, size, kind| {
-                let Some((register, tracked)) = resolve_operand(mode, size, &mut offsets) else {
-                    return;
-                };
-                if !matches!(kind, AccessKind::Write | AccessKind::Modify) {
-                    return;
-                }
-                let Ok(offset) = u32::try_from(tracked.offset) else {
-                    return;
-                };
-                let value = constant
-                    .filter(|(destination, _)| *destination == mode)
-                    .map(|(_, value)| value);
-                writes.push(PointerWrite {
-                    site: *site,
-                    register,
-                    offset,
-                    size,
-                    value,
-                    base: tracked.base,
-                });
+        for_each_access(decoded, |mode, size, kind| {
+            let Some((register, tracked)) = resolve_operand(mode, size, &mut offsets) else {
+                return;
+            };
+            if !matches!(kind, AccessKind::Write | AccessKind::Modify) {
+                return;
+            }
+            let Ok(offset) = u32::try_from(tracked.offset) else {
+                return;
+            };
+            let value = written_to(constant, mode);
+            writes.push(PointerWrite {
+                site: *site,
+                register,
+                offset,
+                size,
+                value,
+                base: tracked.base,
             });
-        debug_assert_eq!(
-            coverage,
-            OperandCoverage::Complete,
-            "an operand form this classifier does not name contributes no access at all"
-        );
+        });
 
         transfer(
             *site,
@@ -211,15 +203,6 @@ fn resolve_operand(
             Some((register, base))
         }
         _ => None,
-    }
-}
-
-fn increment_bytes(register: u8, size: Option<u8>) -> u32 {
-    // Byte accesses through A7 keep the stack word-aligned on MC68000.
-    if register == 7 && size == Some(1) {
-        2
-    } else {
-        u32::from(size.unwrap_or(1))
     }
 }
 

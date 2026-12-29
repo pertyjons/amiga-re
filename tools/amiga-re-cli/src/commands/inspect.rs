@@ -15,11 +15,9 @@ pub(crate) fn survey(
     max_regions: Option<usize>,
 ) -> Result<()> {
     let mut out = Document::new();
-    let resolved = resolve_media_path(path)?;
-    let (base, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
 
-    let mut arguments = amiga_operations::SourceSurveyArguments::new(name.as_str())
+    let mut arguments = amiga_operations::SourceSurveyArguments::new(source.name())
         .with_minimum_string_length(min_string);
     if let Some(bytes) = max_input_bytes {
         arguments = arguments.with_maximum_input_bytes(bytes);
@@ -39,14 +37,12 @@ pub(crate) fn survey(
             max_regions.unwrap_or(amiga_operations::limits::DEFAULT_MAXIMUM_REGIONS),
         );
 
-    let resolver = amiga_operations::FilesystemSourceResolver::new(base);
-    let context = amiga_operations::ExecutionContext::new(&resolver).with_limits(limits);
-    let request = amiga_operations::RequestEnvelope::read(
+    let context = source.context().with_limits(limits);
+    let outcome = execute(
         amiga_operations::OperationRequestDocument::SourceSurvey(arguments),
-    );
-
-    let outcome = amiga_operations::Router::execute(&request, &context);
-    fail_on_errors(&outcome).with_context(|| format!("failed to survey {}", resolved.display()))?;
+        &context,
+    )
+    .with_context(|| format!("failed to survey {}", source.path.display()))?;
     let survey = outcome
         .source_survey()
         .context("the survey operation returned no result")?;
@@ -54,7 +50,7 @@ pub(crate) fn survey(
     row!(
         out,
         "Survey of {} ({} bytes):",
-        resolved.display(),
+        source.path.display(),
         survey.source.size
     );
     for region in &survey.regions {
@@ -183,12 +179,11 @@ pub(crate) fn diff(
         return export_diff(&sources, arguments, destination, format, force);
     }
 
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let request = amiga_operations::RequestEnvelope::read(
+    let outcome = execute(
         amiga_operations::OperationRequestDocument::AnalysisHunkDiff(arguments),
-    );
-    let outcome = amiga_operations::Router::execute(&request, &context);
-    fail_on_errors(&outcome).with_context(|| {
+        &amiga_operations::ExecutionContext::new(&sources),
+    )
+    .with_context(|| {
         format!(
             "failed to compare {} and {}",
             path_a.display(),
@@ -354,11 +349,7 @@ fn export_diff(
 ) -> Result<()> {
     let mut out = Document::new();
     let (output_base, output_destination, file_name) = split_destination_file(destination)?;
-    let policy = if force {
-        amiga_operations::OutputPolicy::ReplaceMatchingProvenance
-    } else {
-        amiga_operations::OutputPolicy::CreateOnly
-    };
+    let policy = output_policy(force);
     let arguments =
         amiga_operations::HunkDiffExportArguments::new(arguments, output_destination.as_str())
             .with_file_name(file_name)
@@ -368,26 +359,21 @@ fn export_diff(
     let destinations = amiga_operations::FilesystemDestinationResolver::new(output_base);
     let context = amiga_operations::ExecutionContext::new(sources).with_destinations(&destinations);
 
-    let mut prepare = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::AnalysisHunkDiffExport(arguments.clone()),
-    );
-    prepare.execution.mode = amiga_operations::ExecutionMode::Prepare;
-    let prepared = amiga_operations::Router::execute(&prepare, &context);
-    fail_on_errors(&prepared).context("failed to prepare the comparison report")?;
+    let document = amiga_operations::OperationRequestDocument::AnalysisHunkDiffExport(arguments);
+    let prepared = execute_as(
+        amiga_operations::ExecutionMode::Prepare,
+        document.clone(),
+        &context,
+    )
+    .context("failed to prepare the comparison report")?;
     let plan = prepared
         .analysis_hunk_diff_export()
         .context("the export operation produced no plan")?
         .plan
         .clone();
 
-    let mut commit = amiga_operations::RequestEnvelope::read(
-        amiga_operations::OperationRequestDocument::AnalysisHunkDiffExport(arguments),
-    );
-    commit.execution.mode = amiga_operations::ExecutionMode::CommitReviewed {
-        approved_plan_sha256: plan.plan_sha256.clone(),
-    };
-    let committed = amiga_operations::Router::execute(&commit, &context);
-    fail_on_errors(&committed).context("failed to write the comparison report")?;
+    execute_as(approve(&plan.plan_sha256), document, &context)
+        .context("failed to write the comparison report")?;
 
     row!(out, "Wrote the comparison to {}", destination.display());
     row!(out, "Plan SHA-256: {}", plan.plan_sha256);
@@ -436,23 +422,17 @@ pub(crate) fn dump(
         (offset, u64::from(offset))
     };
 
-    let resolved = resolve_media_path(path)?;
-    let (root, name) = amiga_operations::split_host_path(&resolved)
-        .with_context(|| format!("{} does not name a readable file", resolved.display()))?;
+    let source = HostSource::resolve(path)?;
     let mut arguments =
-        amiga_operations::SourceReadArguments::new(name.as_str()).window(read_offset, length);
+        amiga_operations::SourceReadArguments::new(source.name()).window(read_offset, length);
     if let Some(index) = hunk {
         arguments = arguments.in_hunk(index);
     }
-    let sources = amiga_operations::FilesystemSourceResolver::new(root);
-    let context = amiga_operations::ExecutionContext::new(&sources);
-    let outcome = amiga_operations::Router::execute(
-        &amiga_operations::RequestEnvelope::read(
-            amiga_operations::OperationRequestDocument::SourceRead(arguments),
-        ),
-        &context,
-    );
-    fail_on_errors(&outcome).with_context(|| format!("failed to read {}", resolved.display()))?;
+    let outcome = execute(
+        amiga_operations::OperationRequestDocument::SourceRead(arguments),
+        &source.context(),
+    )
+    .with_context(|| format!("failed to read {}", source.path.display()))?;
     let read = outcome
         .source_read()
         .context("the read returned no result")?;

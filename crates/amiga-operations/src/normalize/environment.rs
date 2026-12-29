@@ -499,7 +499,7 @@ pub(super) fn sandbox_timeline_document(timeline: &NormalizedSandboxTimeline) ->
     })
 }
 
-/// Fill in what an `env.sandbox.timeline` request left unsaid.
+/// Resolve timeline arguments, shared by the read and the export.
 ///
 /// The shared recipe normalizes first, so a fault in the apparatus is reported
 /// where the caller wrote it rather than blamed on the first step that inherits
@@ -508,114 +508,70 @@ pub(super) fn sandbox_timeline_document(timeline: &NormalizedSandboxTimeline) ->
     clippy::too_many_lines,
     reason = "one step's rules, told in order; the refusals read as a list of what a step may not be"
 )]
-pub(super) fn sandbox_timeline(
+fn normalize_sandbox_timeline(
     arguments: &crate::request::SandboxTimelineArguments,
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<NormalizedOperation, Vec<Diagnostic>> {
+) -> Result<NormalizedSandboxTimeline, Vec<Diagnostic>> {
     let base = normalize_sandbox_call(&arguments.base, limits, diagnostics)?;
 
     if arguments.steps.is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a timeline needs at least one step; an empty one would report a run \
-                 that executed nothing as a run that succeeded",
-            )
-            .at("$.request.arguments.steps"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.steps",
+            "a timeline needs at least one step; an empty one would report a run \
+             that executed nothing as a run that succeeded",
+        ));
     }
     let allowed = limits.maximum_matrix_cases();
     if arguments.steps.len() > allowed {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "the timeline has {} steps and at most {allowed} are permitted",
-                    arguments.steps.len()
-                ),
-            )
-            .at("$.request.arguments.steps"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.steps",
+            format!(
+                "the timeline has {} steps and at most {allowed} are permitted",
+                arguments.steps.len()
+            ),
+        ));
     }
 
-    let requested_total = arguments
-        .maximum_total_steps
-        .unwrap_or_else(|| limits.maximum_sandbox_steps());
-    let maximum_total_steps = if requested_total > crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING {
-        diagnostics.push(
-            Diagnostic::warning(
-                DiagnosticCode::LimitReduced,
-                format!(
-                    "aggregate step budget reduced from {requested_total} to {}",
-                    crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING
-                ),
-            )
-            .at("$.request.arguments.maximum_total_steps"),
-        );
-        crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING
-    } else {
-        requested_total
-    };
-    if maximum_total_steps == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a timeline with no step budget runs nothing, and would report every \
-                 step of it as not run",
-            )
-            .at("$.request.arguments.maximum_total_steps"),
-        ]);
-    }
+    let maximum_total_steps = aggregate_steps(
+        arguments.maximum_total_steps,
+        limits,
+        "a timeline with no step budget runs nothing, and would report every \
+         step of it as not run",
+        diagnostics,
+    )?;
 
     let mut names: BTreeSet<&str> = BTreeSet::new();
     let mut steps = Vec::with_capacity(arguments.steps.len());
     for (index, step) in arguments.steps.iter().enumerate() {
         let at = |field: &str| format!("$.request.arguments.steps[{index}].{field}");
-        if step.name.is_empty()
-            || step.name.len() > 255
-            || step.name.contains(['/', '\\'])
-            || step.name == "."
-            || step.name == ".."
-        {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("step name {:?} is not a single path component", step.name),
-                )
-                .at(at("name")),
-            ]);
+        if !is_path_component(&step.name) {
+            return Err(out_of_range(
+                at("name"),
+                format!("step name {:?} is not a single path component", step.name),
+            ));
         }
         if !names.insert(step.name.as_str()) {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("two steps are both called {:?}", step.name),
-                )
-                .at(at("name")),
-            ]);
+            return Err(out_of_range(
+                at("name"),
+                format!("two steps are both called {:?}", step.name),
+            ));
         }
 
         let start = match (step.entry_offset, step.resume) {
             (Some(_), true) | (None, false) => {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        "a step enters a routine with `entry_offset` or continues the \
-                         previous one with `resume`, and must state exactly one of the two",
-                    )
-                    .at(at("entry_offset")),
-                ]);
+                return Err(out_of_range(
+                    at("entry_offset"),
+                    "a step enters a routine with `entry_offset` or continues the \
+                     previous one with `resume`, and must state exactly one of the two",
+                ));
             }
             (None, true) => {
                 if index == 0 {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            "the first step cannot resume: there is no machine to continue",
-                        )
-                        .at(at("resume")),
-                    ]);
+                    return Err(out_of_range(
+                        at("resume"),
+                        "the first step cannot resume: there is no machine to continue",
+                    ));
                 }
                 // A resumed machine's registers are its own. Seeding them would
                 // build a state no execution produced and attribute it to the
@@ -627,34 +583,28 @@ pub(super) fn sandbox_timeline(
                     ("stack_arguments", step.stack_arguments.is_some()),
                 ] {
                     if stated {
-                        return Err(vec![
-                            Diagnostic::error(
-                                DiagnosticCode::RequestArgumentOutOfRange,
-                                format!(
-                                    "a resuming step cannot state {field}: it continues the \
-                                     machine the previous step left, and replacing part of \
-                                     that machine's state would build one no execution \
-                                     produced. Use memory_seeds to inject a reviewed change."
-                                ),
-                            )
-                            .at(at(field)),
-                        ]);
+                        return Err(out_of_range(
+                            at(field),
+                            format!(
+                                "a resuming step cannot state {field}: it continues the \
+                                 machine the previous step left, and replacing part of \
+                                 that machine's state would build one no execution \
+                                 produced. Use memory_seeds to inject a reviewed change."
+                            ),
+                        ));
                     }
                 }
                 TimelineStart::Resume
             }
             (Some(entry_offset), false) => {
                 if !entry_offset.is_multiple_of(2) {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            format!(
-                                "entry_offset {entry_offset:#x} is odd; an MC68000 raises an \
-                                 address error on the first instruction fetch"
-                            ),
-                        )
-                        .at(at("entry_offset")),
-                    ]);
+                    return Err(out_of_range(
+                        at("entry_offset"),
+                        format!(
+                            "entry_offset {entry_offset:#x} is odd; an MC68000 raises an \
+                             address error on the first instruction fetch"
+                        ),
+                    ));
                 }
                 TimelineStart::Enter {
                     entry_offset,
@@ -671,29 +621,23 @@ pub(super) fn sandbox_timeline(
         let maximum_steps = match step.maximum_steps {
             None => base.run.maximum_steps,
             Some(0) => {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        "maximum_steps must be at least 1",
-                    )
-                    .at(at("maximum_steps")),
-                ]);
+                return Err(out_of_range(
+                    at("maximum_steps"),
+                    "maximum_steps must be at least 1",
+                ));
             }
             Some(requested) => clamp_sandbox_steps(requested, limits, diagnostics),
         };
 
         for address in &step.stop_at {
             if !address.is_multiple_of(2) {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!(
-                            "stop_at names the odd address {address:#x}; no instruction \
-                             begins there, so the run could never reach it"
-                        ),
-                    )
-                    .at(at("stop_at")),
-                ]);
+                return Err(out_of_range(
+                    at("stop_at"),
+                    format!(
+                        "stop_at names the odd address {address:#x}; no instruction \
+                         begins there, so the run could never reach it"
+                    ),
+                ));
             }
         }
         let mut stop_at = step.stop_at.clone();
@@ -717,13 +661,22 @@ pub(super) fn sandbox_timeline(
         });
     }
 
+    Ok(NormalizedSandboxTimeline {
+        base_digest: amiga_core::sha256(sandbox_call_document(&base).to_string().as_bytes()),
+        base,
+        steps,
+        maximum_total_steps,
+    })
+}
+
+/// Fill in what an `env.sandbox.timeline` request left unsaid.
+pub(super) fn sandbox_timeline(
+    arguments: &crate::request::SandboxTimelineArguments,
+    limits: OperationLimits,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     Ok(NormalizedOperation::EnvSandboxTimeline(
-        NormalizedSandboxTimeline {
-            base_digest: amiga_core::sha256(sandbox_call_document(&base).to_string().as_bytes()),
-            base,
-            steps,
-            maximum_total_steps,
-        },
+        normalize_sandbox_timeline(arguments, limits, diagnostics)?,
     ))
 }
 
@@ -837,6 +790,62 @@ pub(super) fn clamp_sandbox_steps(
     ceiling
 }
 
+/// The step budget of one run: the request's, or the default, within what this
+/// context permits. A budget of nothing is refused rather than run.
+fn sandbox_steps(
+    requested: Option<usize>,
+    limits: OperationLimits,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<usize, Vec<Diagnostic>> {
+    let requested = requested.unwrap_or(DEFAULT_SANDBOX_STEPS);
+    if requested == 0 {
+        return Err(out_of_range(
+            "$.request.arguments.maximum_steps",
+            "maximum_steps must be at least 1",
+        ));
+    }
+    Ok(clamp_sandbox_steps(requested, limits, diagnostics))
+}
+
+/// The step budget a matrix or a timeline spends across everything it runs.
+///
+/// It defaults to one run's, which is deliberately conservative — see
+/// `DEFAULT_MAXIMUM_MATRIX_STEPS`. `empty` says what a budget of nothing would
+/// have reported, which differs between the two.
+fn aggregate_steps(
+    requested: Option<usize>,
+    limits: OperationLimits,
+    empty: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<usize, Vec<Diagnostic>> {
+    const PATH: &str = "$.request.arguments.maximum_total_steps";
+    let ceiling = crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING;
+    let requested = requested.unwrap_or_else(|| limits.maximum_sandbox_steps());
+    if requested == 0 {
+        return Err(out_of_range(PATH, empty));
+    }
+    if requested > ceiling {
+        diagnostics.push(
+            Diagnostic::warning(
+                DiagnosticCode::LimitReduced,
+                format!("aggregate step budget reduced from {requested} to {ceiling}"),
+            )
+            .at(PATH),
+        );
+    }
+    Ok(requested.min(ceiling))
+}
+
+/// Whether `name` can be one file or directory name, which is what the things a
+/// request names — cases, steps, exported ranges — are written under.
+fn is_path_component(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.contains(['/', '\\'])
+        && name != "."
+        && name != ".."
+}
+
 /// Resolve sandbox-run arguments, shared by `run` and `call`.
 pub(super) fn normalize_sandbox_run(
     arguments: &crate::request::SandboxRunArguments,
@@ -849,32 +858,19 @@ pub(super) fn normalize_sandbox_run(
     // the run trap and making the caller work out why.
     let entry_offset = arguments.entry_offset.unwrap_or(0);
     if !entry_offset.is_multiple_of(2) {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "entry_offset {entry_offset:#x} is odd; an MC68000 raises an \
-                         address error on the first instruction fetch"
-                ),
-            )
-            .at("$.request.arguments.entry_offset"),
-        ]);
-    }
-    let maximum_steps = arguments.maximum_steps.unwrap_or(DEFAULT_SANDBOX_STEPS);
-    if maximum_steps == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "maximum_steps must be at least 1",
-            )
-            .at("$.request.arguments.maximum_steps"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.entry_offset",
+            format!(
+                "entry_offset {entry_offset:#x} is odd; an MC68000 raises an \
+                 address error on the first instruction fetch"
+            ),
+        ));
     }
     // The ceiling is the context's, not the caller's. Sandbox code is unknown
     // code; a request that asked for an unbounded run would be asking the
     // process to hang. A host running local media it has reviewed may raise
     // the ceiling — to a larger number, never to none.
-    let maximum_steps = clamp_sandbox_steps(maximum_steps, limits, diagnostics);
+    let maximum_steps = sandbox_steps(arguments.maximum_steps, limits, diagnostics)?;
     validate_watch(&arguments.watch)?;
     let maximum_trace_rows = normalize_count(
         arguments.maximum_trace_rows.or(Some(DEFAULT_TRACE_ROWS)),
@@ -899,7 +895,7 @@ pub(super) fn normalize_sandbox_run(
         maximum_trace_rows,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     })
@@ -913,38 +909,29 @@ pub(super) fn normalize_sandbox_run(
 /// the same way and three copies of this rule would be three rules.
 pub(super) fn validate_watch(watch: &[crate::request::WatchRange]) -> Result<(), Vec<Diagnostic>> {
     if watch.len() > MAXIMUM_WATCHPOINTS {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "{} watched ranges were stated; at most {MAXIMUM_WATCHPOINTS} are \
-                     accepted, because every one of them is compared against every \
-                     memory access",
-                    watch.len()
-                ),
-            )
-            .at("$.request.arguments.watch"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.watch",
+            format!(
+                "{} watched ranges were stated; at most {MAXIMUM_WATCHPOINTS} are \
+                 accepted, because every one of them is compared against every \
+                 memory access",
+                watch.len()
+            ),
+        ));
     }
     for (index, range) in watch.iter().enumerate() {
         if range.length == 0 {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "a watch range must be at least one byte; a zero-length one \
-                     would silently never match",
-                )
-                .at(format!("$.request.arguments.watch[{index}].length")),
-            ]);
+            return Err(out_of_range(
+                format!("$.request.arguments.watch[{index}].length"),
+                "a watch range must be at least one byte; a zero-length one \
+                 would silently never match",
+            ));
         }
         if range.start.checked_add(range.length).is_none() {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "a watch range must not wrap the address space",
-                )
-                .at(format!("$.request.arguments.watch[{index}].length")),
-            ]);
+            return Err(out_of_range(
+                format!("$.request.arguments.watch[{index}].length"),
+                "a watch range must not wrap the address space",
+            ));
         }
     }
     Ok(())
@@ -957,19 +944,9 @@ pub(super) fn normalize_boot_trace(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedBootTrace, Vec<Diagnostic>> {
     let source = normalize_source(&arguments.source)?;
-    let requested = arguments.maximum_steps.unwrap_or(DEFAULT_SANDBOX_STEPS);
-    if requested == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "maximum_steps must be at least 1",
-            )
-            .at("$.request.arguments.maximum_steps"),
-        ]);
-    }
     // The same ceiling a sandbox run gets, for the same reason: boot code is
     // unknown code, and a trackloader that spins forever is the normal case.
-    let maximum_steps = clamp_sandbox_steps(requested, limits, diagnostics);
+    let maximum_steps = sandbox_steps(arguments.maximum_steps, limits, diagnostics)?;
     validate_watch(&arguments.watch)?;
     Ok(NormalizedBootTrace {
         source,
@@ -978,7 +955,7 @@ pub(super) fn normalize_boot_trace(
         stop_on_watch: arguments.stop_on_watch,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     })
@@ -996,13 +973,10 @@ pub(super) fn normalize_sandbox_call(
     let run = normalize_sandbox_run(&arguments.run, limits, diagnostics)?;
     for (index, region) in arguments.mapped_regions.iter().enumerate() {
         if region.size == 0 {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "a mapped region must be at least one byte",
-                )
-                .at(format!("$.request.arguments.mapped_regions[{index}].size")),
-            ]);
+            return Err(out_of_range(
+                format!("$.request.arguments.mapped_regions[{index}].size"),
+                "a mapped region must be at least one byte",
+            ));
         }
     }
     let memory_seeds =
@@ -1019,34 +993,25 @@ pub(super) fn normalize_sandbox_call(
     for (index, interrupt) in arguments.interrupts.iter().enumerate() {
         let at = |field: &str| format!("$.request.arguments.interrupts[{index}].{field}");
         if interrupt.vector.is_some() == interrupt.address.is_some() {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "an interrupt names its handler with `vector` or with `address`, \
-                     and must name exactly one of the two",
-                )
-                .at(at("vector")),
-            ]);
+            return Err(out_of_range(
+                at("vector"),
+                "an interrupt names its handler with `vector` or with `address`, \
+                 and must name exactly one of the two",
+            ));
         }
         if interrupt.every_steps == Some(0) {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "every_steps must be at least 1; a period of zero would deliver \
-                     without ever letting the handler run",
-                )
-                .at(at("every_steps")),
-            ]);
+            return Err(out_of_range(
+                at("every_steps"),
+                "every_steps must be at least 1; a period of zero would deliver \
+                 without ever letting the handler run",
+            ));
         }
         if interrupt.deliveries == Some(0) {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "deliveries must be at least 1; a schedule that delivers nothing \
-                     is a schedule that was not meant",
-                )
-                .at(at("deliveries")),
-            ]);
+            return Err(out_of_range(
+                at("deliveries"),
+                "deliveries must be at least 1; a schedule that delivers nothing \
+                 is a schedule that was not meant",
+            ));
         }
         interrupts.push(NormalizedInterrupt {
             handler: *interrupt,
@@ -1066,16 +1031,13 @@ pub(super) fn normalize_sandbox_call(
         // this range as ordinary RAM is a recipe that must keep working.
         for (index, region) in arguments.mapped_regions.iter().enumerate() {
             if overlaps_custom_chips(region.address, u64::from(region.size)) {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!(
-                            "mapped region [{:#x}..+{:#x}) overlaps the custom-chip page                              [{CUSTOM_CHIP_BASE:#x}..+{CUSTOM_CHIP_SIZE:#x}), which this                              request asked to model; RAM and the chips cannot both answer                              an address",
-                            region.address, region.size
-                        ),
-                    )
-                    .at(format!("$.request.arguments.mapped_regions[{index}].address")),
-                ]);
+                return Err(out_of_range(
+                    format!("$.request.arguments.mapped_regions[{index}].address"),
+                    format!(
+                        "mapped region [{:#x}..+{:#x}) overlaps the custom-chip page                              [{CUSTOM_CHIP_BASE:#x}..+{CUSTOM_CHIP_SIZE:#x}), which this                              request asked to model; RAM and the chips cannot both answer                              an address",
+                        region.address, region.size
+                    ),
+                ));
             }
         }
     }
@@ -1110,46 +1072,34 @@ fn normalize_memory_seeds(
         let bytes = match (&seed.hex, &seed.from) {
             (Some(hex), None) if seed.artifact.is_none() => {
                 let bytes = decode_hex(hex).ok_or_else(|| {
-                    vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            "a memory seed must be an even-length string of hex digits",
-                        )
-                        .at(at("hex")),
-                    ]
+                    out_of_range(
+                        at("hex"),
+                        "a memory seed must be an even-length string of hex digits",
+                    )
                 })?;
                 if bytes.is_empty() {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            "a memory seed must carry at least one byte",
-                        )
-                        .at(at("hex")),
-                    ]);
+                    return Err(out_of_range(
+                        at("hex"),
+                        "a memory seed must carry at least one byte",
+                    ));
                 }
                 SeedBytes::Literal(bytes)
             }
             (None, Some(range)) if seed.artifact.is_none() => {
                 if range.length == 0 {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            "a memory seed must carry at least one byte",
-                        )
-                        .at(at("from.length")),
-                    ]);
+                    return Err(out_of_range(
+                        at("from.length"),
+                        "a memory seed must carry at least one byte",
+                    ));
                 }
                 if range.offset.checked_add(range.length).is_none() {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            format!(
-                                "seed range [{:#x}..+{:#x}) wraps",
-                                range.offset, range.length
-                            ),
-                        )
-                        .at(at("from.offset")),
-                    ]);
+                    return Err(out_of_range(
+                        at("from.offset"),
+                        format!(
+                            "seed range [{:#x}..+{:#x}) wraps",
+                            range.offset, range.length
+                        ),
+                    ));
                 }
                 SeedBytes::Range {
                     source: range.source.as_ref().map(normalize_source).transpose()?,
@@ -1165,25 +1115,19 @@ fn normalize_memory_seeds(
                 // the three-way exclusivity stays one refusal below.
                 let artifact = seed.artifact.as_ref().unwrap_or_else(|| unreachable!());
                 if artifact.length == Some(0) {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            "a memory seed must carry at least one byte",
-                        )
-                        .at(at("artifact.length")),
-                    ]);
+                    return Err(out_of_range(
+                        at("artifact.length"),
+                        "a memory seed must carry at least one byte",
+                    ));
                 }
                 let offset = artifact.offset.unwrap_or(0);
                 if let Some(length) = artifact.length
                     && offset.checked_add(length).is_none()
                 {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            format!("seed range [{offset:#x}..+{length:#x}) wraps"),
-                        )
-                        .at(at("artifact.offset")),
-                    ]);
+                    return Err(out_of_range(
+                        at("artifact.offset"),
+                        format!("seed range [{offset:#x}..+{length:#x}) wraps"),
+                    ));
                 }
                 // Checked here so a mistyped digest costs nothing to refuse,
                 // and so the comparison the handler makes is against a value
@@ -1194,14 +1138,11 @@ fn normalize_memory_seeds(
                         .bytes()
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
                 {
-                    return Err(vec![
-                        Diagnostic::error(
-                            DiagnosticCode::RequestArgumentOutOfRange,
-                            "an artifact seed pins its file with a 64-character lowercase \
-                             hex SHA-256",
-                        )
-                        .at(at("artifact.sha256")),
-                    ]);
+                    return Err(out_of_range(
+                        at("artifact.sha256"),
+                        "an artifact seed pins its file with a 64-character lowercase \
+                         hex SHA-256",
+                    ));
                 }
                 SeedBytes::Artifact {
                     source: normalize_source(&artifact.source)?,
@@ -1211,15 +1152,12 @@ fn normalize_memory_seeds(
                 }
             }
             _ => {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        "a memory seed states its bytes as `hex`, copies them with \
-                         `from`, or replays them from a pinned `artifact`, and must \
-                         state exactly one of the three",
-                    )
-                    .at(at("hex")),
-                ]);
+                return Err(out_of_range(
+                    at("hex"),
+                    "a memory seed states its bytes as `hex`, copies them with \
+                     `from`, or replays them from a pinned `artifact`, and must \
+                     state exactly one of the three",
+                ));
             }
         };
         memory_seeds.push(NormalizedMemorySeed {
@@ -1245,52 +1183,35 @@ fn validate_memory_exports(
     for (index, export) in exports.iter().enumerate() {
         let at = |field: &str| format!("{prefix}[{index}].{field}");
         if export.length == 0 {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    "a memory export must be at least one byte; a zero-length range \
-                     would write an empty file that looks like a successful export",
-                )
-                .at(at("length")),
-            ]);
+            return Err(out_of_range(
+                at("length"),
+                "a memory export must be at least one byte; a zero-length range \
+                 would write an empty file that looks like a successful export",
+            ));
         }
         if export.address.checked_add(export.length).is_none() {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!(
-                        "memory export [{:#x}..+{:#x}) wraps the address space",
-                        export.address, export.length
-                    ),
-                )
-                .at(at("address")),
-            ]);
+            return Err(out_of_range(
+                at("address"),
+                format!(
+                    "memory export [{:#x}..+{:#x}) wraps the address space",
+                    export.address, export.length
+                ),
+            ));
         }
-        if export.name.is_empty()
-            || export.name.len() > 255
-            || export.name.contains(['/', '\\'])
-            || export.name == "."
-            || export.name == ".."
-        {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!(
-                        "memory export name {:?} is not a single path component",
-                        export.name
-                    ),
-                )
-                .at(at("name")),
-            ]);
+        if !is_path_component(&export.name) {
+            return Err(out_of_range(
+                at("name"),
+                format!(
+                    "memory export name {:?} is not a single path component",
+                    export.name
+                ),
+            ));
         }
         if named.contains(&export.name.as_str()) {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("two memory exports are both called {:?}", export.name),
-                )
-                .at(at("name")),
-            ]);
+            return Err(out_of_range(
+                at("name"),
+                format!("two memory exports are both called {:?}", export.name),
+            ));
         }
         named.push(&export.name);
     }
@@ -1351,15 +1272,12 @@ pub(super) fn clamp_blit_words(
         return Ok(ceiling);
     };
     if requested == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "custom_chips.blitter.maximum_words must be at least 1; omit it to \
-                 accept this context's ceiling, or use blitter.mode shadow for a run \
-                 that performs no blits",
-            )
-            .at("$.request.arguments.custom_chips.blitter.maximum_words"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.custom_chips.blitter.maximum_words",
+            "custom_chips.blitter.maximum_words must be at least 1; omit it to \
+             accept this context's ceiling, or use blitter.mode shadow for a run \
+             that performs no blits",
+        ));
     }
     if requested <= ceiling {
         return Ok(requested);
@@ -1409,14 +1327,11 @@ pub(super) fn sandbox_compare(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     if arguments.records.len() < 2 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a comparison needs at least two records; one compared against \
-                 nothing has no answer",
-            )
-            .at("$.request.arguments.records"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.records",
+            "a comparison needs at least two records; one compared against \
+             nothing has no answer",
+        ));
     }
     let mut records = Vec::with_capacity(arguments.records.len());
     for record in &arguments.records {
@@ -1430,7 +1345,7 @@ pub(super) fn sandbox_compare(
                 .unwrap_or(DEFAULT_REPORTED_DIFFERENCES),
             maximum_input_bytes: normalize_input_bytes(
                 arguments.maximum_input_bytes,
-                limits.maximum_input_bytes(),
+                limits,
                 diagnostics,
             )?,
         },
@@ -1454,15 +1369,7 @@ pub(super) fn sandbox_timeline_export(
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
-    let NormalizedOperation::EnvSandboxTimeline(timeline) =
-        sandbox_timeline(&arguments.timeline, limits, diagnostics)?
-    else {
-        // `sandbox_timeline` returns that variant or an error, and nothing else.
-        return Err(vec![Diagnostic::error(
-            DiagnosticCode::RequestArgumentOutOfRange,
-            "the timeline arguments did not normalize to a timeline",
-        )]);
-    };
+    let timeline = normalize_sandbox_timeline(&arguments.timeline, limits, diagnostics)?;
     let (destination, file_name) = normalize_single_file_destination(
         &arguments.destination,
         arguments.file_name.as_deref(),
@@ -1488,15 +1395,7 @@ pub(super) fn sandbox_matrix_export(
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
-    let NormalizedOperation::EnvSandboxMatrix(matrix) =
-        sandbox_matrix(&arguments.matrix, limits, diagnostics)?
-    else {
-        // `sandbox_matrix` returns that variant or an error, and nothing else.
-        return Err(vec![Diagnostic::error(
-            DiagnosticCode::RequestArgumentOutOfRange,
-            "the matrix arguments did not normalize to a matrix",
-        )]);
-    };
+    let matrix = normalize_sandbox_matrix(&arguments.matrix, limits, diagnostics)?;
     let (destination, file_name) = normalize_single_file_destination(
         &arguments.destination,
         arguments.file_name.as_deref(),
@@ -1512,7 +1411,8 @@ pub(super) fn sandbox_matrix_export(
     ))
 }
 
-/// Fill in what an `env.sandbox.matrix` request left unsaid, and expand it.
+/// Resolve matrix arguments and expand every case, shared by the read and the
+/// export.
 ///
 /// The order is load-bearing. The shared recipe normalizes **first**, so a fault
 /// in the apparatus is reported at the path the caller wrote it at rather than
@@ -1520,22 +1420,19 @@ pub(super) fn sandbox_matrix_export(
 /// which means any fault a case's expansion produces was introduced by that
 /// case's own overrides — and that is what makes the path rewriting below
 /// truthful rather than a guess.
-pub(super) fn sandbox_matrix(
+fn normalize_sandbox_matrix(
     arguments: &crate::request::SandboxMatrixArguments,
     limits: OperationLimits,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<NormalizedOperation, Vec<Diagnostic>> {
+) -> Result<NormalizedSandboxMatrix, Vec<Diagnostic>> {
     let base = normalize_sandbox_call(&arguments.base, limits, diagnostics)?;
 
     if arguments.cases.is_empty() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a matrix needs at least one case; an empty one would report a sweep \
-                 that covered nothing as a sweep that passed",
-            )
-            .at("$.request.arguments.cases"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.cases",
+            "a matrix needs at least one case; an empty one would report a sweep \
+             that covered nothing as a sweep that passed",
+        ));
     }
     let ceiling = limits.maximum_matrix_cases();
     let allowed = match arguments.maximum_cases {
@@ -1553,48 +1450,22 @@ pub(super) fn sandbox_matrix(
         None => ceiling,
     };
     if arguments.cases.len() > allowed {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!(
-                    "the matrix has {} cases and at most {allowed} are permitted",
-                    arguments.cases.len()
-                ),
-            )
-            .at("$.request.arguments.cases"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.cases",
+            format!(
+                "the matrix has {} cases and at most {allowed} are permitted",
+                arguments.cases.len()
+            ),
+        ));
     }
 
-    // The aggregate budget defaults to one run's, which is deliberately
-    // conservative — see `DEFAULT_MAXIMUM_MATRIX_STEPS`.
-    let requested_total = arguments
-        .maximum_total_steps
-        .unwrap_or_else(|| limits.maximum_sandbox_steps());
-    let maximum_total_steps = if requested_total > crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING {
-        diagnostics.push(
-            Diagnostic::warning(
-                DiagnosticCode::LimitReduced,
-                format!(
-                    "aggregate step budget reduced from {requested_total} to {}",
-                    crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING
-                ),
-            )
-            .at("$.request.arguments.maximum_total_steps"),
-        );
-        crate::limits::MAXIMUM_SANDBOX_STEPS_CEILING
-    } else {
-        requested_total
-    };
-    if maximum_total_steps == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a matrix with no step budget runs no case, and would report every one \
-                 of them as not run",
-            )
-            .at("$.request.arguments.maximum_total_steps"),
-        ]);
-    }
+    let maximum_total_steps = aggregate_steps(
+        arguments.maximum_total_steps,
+        limits,
+        "a matrix with no step budget runs no case, and would report every one \
+         of them as not run",
+        diagnostics,
+    )?;
 
     let base_seed_count = arguments.base.memory_seeds.len();
     let mut names: BTreeSet<&str> = BTreeSet::new();
@@ -1606,28 +1477,17 @@ pub(super) fn sandbox_matrix(
         // component and has to be the only one claiming it. Two cases under one
         // name would also make the totals unreadable — a reader matching a
         // result to a case would have two candidates.
-        if case.name.is_empty()
-            || case.name.len() > 255
-            || case.name.contains(['/', '\\'])
-            || case.name == "."
-            || case.name == ".."
-        {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("case name {:?} is not a single path component", case.name),
-                )
-                .at(at("name")),
-            ]);
+        if !is_path_component(&case.name) {
+            return Err(out_of_range(
+                at("name"),
+                format!("case name {:?} is not a single path component", case.name),
+            ));
         }
         if !names.insert(case.name.as_str()) {
-            return Err(vec![
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("two cases are both called {:?}", case.name),
-                )
-                .at(at("name")),
-            ]);
+            return Err(out_of_range(
+                at("name"),
+                format!("two cases are both called {:?}", case.name),
+            ));
         }
 
         let mut expanded = arguments.base.clone();
@@ -1658,13 +1518,22 @@ pub(super) fn sandbox_matrix(
         });
     }
 
+    Ok(NormalizedSandboxMatrix {
+        base_digest: amiga_core::sha256(sandbox_call_document(&base).to_string().as_bytes()),
+        base,
+        cases,
+        maximum_total_steps,
+    })
+}
+
+/// Fill in what an `env.sandbox.matrix` request left unsaid.
+pub(super) fn sandbox_matrix(
+    arguments: &crate::request::SandboxMatrixArguments,
+    limits: OperationLimits,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     Ok(NormalizedOperation::EnvSandboxMatrix(
-        NormalizedSandboxMatrix {
-            base_digest: amiga_core::sha256(sandbox_call_document(&base).to_string().as_bytes()),
-            base,
-            cases,
-            maximum_total_steps,
-        },
+        normalize_sandbox_matrix(arguments, limits, diagnostics)?,
     ))
 }
 
@@ -1721,7 +1590,7 @@ pub(super) fn boot_info(
         source: normalize_source(&arguments.source)?,
         maximum_input_bytes: normalize_input_bytes(
             arguments.maximum_input_bytes,
-            limits.maximum_input_bytes(),
+            limits,
             diagnostics,
         )?,
     }))
@@ -1734,12 +1603,7 @@ pub(super) fn boot_trace_export(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<NormalizedOperation, Vec<Diagnostic>> {
     let trace = normalize_boot_trace(&arguments.trace, limits, diagnostics)?;
-    let destination = DestinationName::parse(&arguments.destination).map_err(|error| {
-        vec![
-            Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
-                .at("$.request.arguments.destination"),
-        ]
-    })?;
+    let destination = normalize_destination(&arguments.destination)?;
     Ok(NormalizedOperation::EnvBootTraceExport(
         NormalizedBootTraceExport {
             trace,
@@ -1828,27 +1692,21 @@ pub(super) fn normalize_frame_capture(
     }
     let call = normalize_sandbox_call(&call, limits, diagnostics)?;
     if call.custom_chips.is_none() {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "a frame capture models the custom chips: without the chip page there is \
-                 no register state to reconstruct a display from, and $DFF000 would be \
-                 whatever mapped_regions made of it",
-            )
-            .at("$.request.arguments.custom_chips"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.custom_chips",
+            "a frame capture models the custom chips: without the chip page there is \
+             no register state to reconstruct a display from, and $DFF000 would be \
+             whatever mapped_regions made of it",
+        ));
     }
     let requested = arguments
         .maximum_pixels
         .unwrap_or(DEFAULT_MAXIMUM_FRAME_PIXELS);
     if requested == 0 {
-        return Err(vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                "maximum_pixels must be at least 1",
-            )
-            .at("$.request.arguments.maximum_pixels"),
-        ]);
+        return Err(out_of_range(
+            "$.request.arguments.maximum_pixels",
+            "maximum_pixels must be at least 1",
+        ));
     }
     let maximum_pixels = if requested > MAXIMUM_FRAME_PIXELS_CEILING {
         diagnostics.push(
@@ -1966,16 +1824,13 @@ pub(super) fn sandbox_slice(
             occurrence,
         } => {
             if !address.is_multiple_of(2) {
-                return Err(vec![
-                    Diagnostic::error(
-                        DiagnosticCode::RequestArgumentOutOfRange,
-                        format!(
-                            "the seed names the odd address {address:#x}; no instruction \
-                             begins there, so the run never executed one"
-                        ),
-                    )
-                    .at("$.request.arguments.seed.address"),
-                ]);
+                return Err(out_of_range(
+                    "$.request.arguments.seed.address",
+                    format!(
+                        "the seed names the odd address {address:#x}; no instruction \
+                         begins there, so the run never executed one"
+                    ),
+                ));
             }
             amiga_disasm::SliceSeed::Instruction {
                 address: *address,
@@ -1983,14 +1838,11 @@ pub(super) fn sandbox_slice(
                 // zero would name an execution that cannot exist.
                 occurrence: match occurrence {
                     Some(0) => {
-                        return Err(vec![
-                            Diagnostic::error(
-                                DiagnosticCode::RequestArgumentOutOfRange,
-                                "occurrence counts from one; a zeroth execution is not one \
-                                 the run could have made",
-                            )
-                            .at("$.request.arguments.seed.occurrence"),
-                        ]);
+                        return Err(out_of_range(
+                            "$.request.arguments.seed.occurrence",
+                            "occurrence counts from one; a zeroth execution is not one \
+                             the run could have made",
+                        ));
                     }
                     Some(count) => *count,
                     None => 1,
@@ -2024,13 +1876,10 @@ pub(super) fn sandbox_slice(
 fn parse_location(name: &str) -> Result<amiga_disasm::Location, Vec<Diagnostic>> {
     let lowered = name.to_ascii_lowercase();
     let refuse = || {
-        vec![
-            Diagnostic::error(
-                DiagnosticCode::RequestArgumentOutOfRange,
-                format!("{name:?} names no register; use d0-d7, a0-a7, or ccr"),
-            )
-            .at("$.request.arguments.seed.register"),
-        ]
+        out_of_range(
+            "$.request.arguments.seed.register",
+            format!("{name:?} names no register; use d0-d7, a0-a7, or ccr"),
+        )
     };
     if lowered == "ccr" || lowered == "sr" {
         return Ok(amiga_disasm::Location::Flags);

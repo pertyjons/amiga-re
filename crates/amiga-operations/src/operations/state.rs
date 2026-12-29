@@ -30,15 +30,15 @@ use std::collections::BTreeMap;
 
 use amiga_project::document::{Annotation, Target, TypeDefinition};
 
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedStateCompare, NormalizedStateSnapshot};
 use crate::protocol::Status;
-use crate::request::OperationName;
 use crate::response::{
-    ComparedSnapshot, OperationOutcome, OperationResult, StateCompareResult, StateDifference,
-    StateField, StateRegionPin, StateSnapshotResult, StateValue,
+    ComparedSnapshot, OperationResult, StateCompareResult, StateDifference, StateField,
+    StateRegionPin, StateSnapshotResult, StateValue,
 };
 
 /// How deep a type may nest before the walk gives up.
@@ -90,28 +90,14 @@ struct Located {
 pub(crate) fn snapshot(
     request: &NormalizedStateSnapshot,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisStateSnapshot,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match decode(request, context, &mut diagnostics, events) {
-        Ok(result) => outcome(
-            Status::Success,
-            diagnostics,
-            Some(OperationResult::AnalysisStateSnapshot(result)),
-        ),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let result = decode(request, context, diagnostics, events)?;
+    Ok((
+        Status::Success,
+        Some(OperationResult::AnalysisStateSnapshot(result)),
+    ))
 }
 
 /// Read the project, resolve every global of the selected image, and decode it.
@@ -125,18 +111,7 @@ fn decode(
     diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
 ) -> Result<StateSnapshotResult, Diagnostic> {
-    let root = context
-        .resolver()
-        .root()
-        .map(|root| root.join(request.project.path.as_str()))
-        .ok_or_else(|| {
-            Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                "this context serves no directory, so no project can be located",
-            )
-        })?;
-    let loaded = amiga_project::load(&root)
-        .map_err(|error| Diagnostic::error(DiagnosticCode::ProjectUnreadable, error.to_string()))?;
+    let (_, loaded) = super::project::open_project(context, &request.project)?;
     // Fatal problems already refused the load. What is left is reviewed but
     // imperfect, and a snapshot is evidence: a reader is owed the same warnings
     // `project check` would have given them.
@@ -156,22 +131,7 @@ fn decode(
     let mut regions = Vec::with_capacity(request.regions.len());
     let mut pins = Vec::with_capacity(request.regions.len());
     for region in &request.regions {
-        let resolved = context
-            .resolve_source(&region.source, request.maximum_input_bytes)
-            .map_err(|error| {
-                Diagnostic::error(
-                    match error {
-                        crate::source::SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                        crate::source::SourceError::TooLarge { .. } => {
-                            DiagnosticCode::SourceTooLarge
-                        }
-                        crate::source::SourceError::Unreadable { .. } => {
-                            DiagnosticCode::SourceUnreadable
-                        }
-                    },
-                    error.to_string(),
-                )
-            })?;
+        let resolved = context.resolve_source(&region.source, request.maximum_input_bytes)?;
         if let Some(pinned) = &region.sha256
             && resolved.sha256() != pinned
         {
@@ -729,40 +689,17 @@ fn integer(bytes: &[u8], signed: bool, byte_order: &str) -> Option<i64> {
     })
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
-
 pub(crate) fn compare(
     request: &NormalizedStateCompare,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisStateCompare,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    match compare_snapshots(request, context, &mut diagnostics, events) {
-        Ok(result) => outcome(
-            Status::Success,
-            diagnostics,
-            Some(OperationResult::AnalysisStateCompare(result)),
-        ),
-        Err(diagnostic) => {
-            diagnostics.push(diagnostic);
-            outcome(Status::Error, diagnostics, None)
-        }
-    }
+) -> Answer {
+    let result = compare_snapshots(request, context, diagnostics, events)?;
+    Ok((
+        Status::Success,
+        Some(OperationResult::AnalysisStateCompare(result)),
+    ))
 }
 
 /// Read every snapshot and report the paths they disagree about.

@@ -80,7 +80,7 @@ pub fn artifact_key(
         "tool": tool,
         "version": version,
     });
-    Ok(amiga_core_sha256(canonical.to_string().as_bytes()))
+    Ok(amiga_core::sha256(canonical.to_string().as_bytes()))
 }
 
 /// Whether `artifact` was produced by the current recipe for `resource`.
@@ -537,20 +537,12 @@ const FINGERPRINT_HEX: usize = 8;
 /// makes the result injective in practice.
 #[must_use]
 pub fn path_component(id: &str) -> String {
-    let fingerprint = amiga_core_sha256(id.as_bytes());
+    let fingerprint = amiga_core::sha256(id.as_bytes());
     // Shortened without assuming a length, as every other digest-shortening in
     // this workspace is: the whole digest is a correct suffix, so a slice that
     // does not fit is a longer name rather than a panic.
     let short = fingerprint.get(..FINGERPRINT_HEX).unwrap_or(&fingerprint);
     format!("{}-{}", safe_component(id), short)
-}
-
-fn amiga_core_sha256(bytes: &[u8]) -> String {
-    use sha2::{Digest as _, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 #[cfg(test)]

@@ -499,12 +499,7 @@ fn check_sources(project: &Project, reference: &mut Reference<'_>, problems: &mu
         // again, so the sentence saying what produced them is required rather
         // than encouraged: without it the record is an unexplained digest that
         // reads exactly like a piece of media somebody has a copy of.
-        if !source.is_reproducible()
-            && source
-                .notes
-                .as_deref()
-                .is_none_or(|notes| notes.trim().is_empty())
-        {
+        if source.is_unexplained_capture() {
             problems.push(Problem::new(
                 ProblemCode::CaptureUnexplained,
                 Some(&source.id),

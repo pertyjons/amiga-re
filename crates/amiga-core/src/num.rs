@@ -7,10 +7,7 @@
 /// # Errors
 /// Returns a message if `value` is not a valid decimal or hex integer.
 pub fn parse_u32(value: &str) -> Result<u32, String> {
-    let hex = value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"));
-    match hex {
+    match hex_digits(value) {
         Some(digits) => u32::from_str_radix(digits, 16),
         None => value.parse(),
     }
@@ -28,14 +25,18 @@ pub fn parse_u32(value: &str) -> Result<u32, String> {
 /// # Errors
 /// Returns a message if `value` is not a valid decimal or hex integer.
 pub fn parse_u64(value: &str) -> Result<u64, String> {
-    let hex = value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"));
-    match hex {
+    match hex_digits(value) {
         Some(digits) => u64::from_str_radix(digits, 16),
         None => value.parse(),
     }
     .map_err(|error| format!("invalid integer {value:?}: {error}"))
+}
+
+/// The digits after a `0x`/`0X` prefix, or `None` for a decimal spelling.
+fn hex_digits(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
 }
 
 #[cfg(test)]

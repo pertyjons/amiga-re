@@ -8,6 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::diagnostics::{Diagnostic, DiagnosticCode};
+
 /// Longest source name a request may carry.
 pub const MAX_SOURCE_NAME_BYTES: usize = 1024;
 
@@ -165,6 +167,18 @@ pub enum SourceError {
     },
     #[error("source `{name}` could not be read: {message}")]
     Unreadable { name: SourceName, message: String },
+}
+
+/// The refusal as a handler reports it.
+impl From<SourceError> for Diagnostic {
+    fn from(error: SourceError) -> Self {
+        let code = match error {
+            SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
+            SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
+            SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
+        };
+        Self::error(code, error.to_string())
+    }
 }
 
 /// Turns a source name into pinned bytes.

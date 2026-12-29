@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.101.0"
@@ -35,18 +35,18 @@ trim-paths = "object"
 
 [workspace.dependencies]
 # Internal crates
-amiga-core = { version = "0.1.1", path = "crates/amiga-core" }
-amiga-project = { version = "0.1.1", path = "crates/amiga-project" }
-amiga-hunk = { version = "0.1.1", path = "crates/amiga-hunk" }
-amiga-adf = { version = "0.1.1", path = "crates/amiga-adf" }
-amiga-hw = { version = "0.1.1", path = "crates/amiga-hw" }
-amiga-disasm = { version = "0.1.1", path = "crates/amiga-disasm" }
-amiga-env = { version = "0.1.1", path = "crates/amiga-env" }
-amiga-compress = { version = "0.1.1", path = "crates/amiga-compress" }
-amiga-iff = { version = "0.1.1", path = "crates/amiga-iff" }
-amiga-lha = { version = "0.1.1", path = "crates/amiga-lha" }
-amiga-analysis = { version = "0.1.1", path = "crates/amiga-analysis" }
-amiga-operations = { version = "0.1.1", path = "crates/amiga-operations" }
+amiga-core = { version = "0.1.2", path = "crates/amiga-core" }
+amiga-project = { version = "0.1.2", path = "crates/amiga-project" }
+amiga-hunk = { version = "0.1.2", path = "crates/amiga-hunk" }
+amiga-adf = { version = "0.1.2", path = "crates/amiga-adf" }
+amiga-hw = { version = "0.1.2", path = "crates/amiga-hw" }
+amiga-disasm = { version = "0.1.2", path = "crates/amiga-disasm" }
+amiga-env = { version = "0.1.2", path = "crates/amiga-env" }
+amiga-compress = { version = "0.1.2", path = "crates/amiga-compress" }
+amiga-iff = { version = "0.1.2", path = "crates/amiga-iff" }
+amiga-lha = { version = "0.1.2", path = "crates/amiga-lha" }
+amiga-analysis = { version = "0.1.2", path = "crates/amiga-analysis" }
+amiga-operations = { version = "0.1.2", path = "crates/amiga-operations" }
 
 # External crate versions are centralized here.
 anyhow = "1.0.105"

@@ -14,30 +14,14 @@
 //! in the frontend. Symbol tables are its configuration, not a fact about these
 //! bytes.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::normalize::NormalizedAddressResolve;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{
-    AddressFrames, AddressResolveResult, OperationOutcome, OperationResult, SourcePin,
-};
-use crate::source::SourceError;
+use crate::response::{AddressFrames, AddressResolveResult, OperationResult, SourcePin};
 
-pub(crate) fn run(
-    request: &NormalizedAddressResolve,
-    context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisAddressResolve,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-
+pub(crate) fn run(request: &NormalizedAddressResolve, context: &ExecutionContext<'_>) -> Answer {
     // The anchor is resolved first: without it two of the three readings still
     // have an answer, but a named image that cannot be read is a failure rather
     // than a reason to answer a narrower question than was asked.
@@ -46,44 +30,21 @@ pub(crate) fn run(
     let mut file_offset = None;
     let mut hunk_bytes = None;
     if let Some(anchor) = &request.anchor {
-        let source = match context.resolve_source(&anchor.source, request.maximum_input_bytes) {
-            Ok(source) => source,
-            Err(error) => {
-                let code = match error {
-                    SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                    SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                    SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-                };
-                diagnostics.push(
-                    Diagnostic::error(code, error.to_string()).at("$.request.arguments.anchor"),
-                );
-                return outcome(Status::Error, diagnostics, None);
-            }
-        };
-        let executable = match amiga_hunk::Executable::parse(source.bytes()) {
-            Ok(executable) => executable,
-            Err(error) => {
-                diagnostics.push(
-                    Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
-                        .at("$.request.arguments.anchor.source"),
-                );
-                return outcome(Status::Error, diagnostics, None);
-            }
-        };
+        let source = context
+            .resolve_source(&anchor.source, request.maximum_input_bytes)
+            .map_err(|error| Diagnostic::from(error).at("$.request.arguments.anchor"))?;
+        let executable = amiga_hunk::Executable::parse(source.bytes()).map_err(|error| {
+            Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
+                .at("$.request.arguments.anchor.source")
+        })?;
         let Some(segment) = executable.segment(anchor.hunk) else {
-            diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::RequestArgumentOutOfRange,
-                    format!("the image has no hunk {}", anchor.hunk),
-                )
-                .at("$.request.arguments.anchor.hunk"),
-            );
-            return outcome(Status::Error, diagnostics, None);
+            return Err(Diagnostic::error(
+                DiagnosticCode::RequestArgumentOutOfRange,
+                format!("the image has no hunk {}", anchor.hunk),
+            )
+            .at("$.request.arguments.anchor.hunk"));
         };
-        pin = Some(SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        });
+        pin = Some(SourcePin::of(&source));
         hunk = Some(anchor.hunk);
         file_offset = Some(segment.file_offset as u64);
         hunk_bytes = Some(segment.bytes.len() as u64);
@@ -138,9 +99,8 @@ pub(crate) fn run(
         as_hunk_relative,
         as_whole_file,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisAddressResolve(result)),
-    )
+    ))
 }

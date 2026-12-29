@@ -69,7 +69,7 @@ pub(crate) struct CodeHunk<'a> {
 /// instruction boundary inside it.
 ///
 /// Returns the diagnostic to report rather than pushing it, so the caller keeps
-/// its own `outcome` shape and its own status.
+/// its own status.
 pub(crate) fn locate<'a>(
     bytes: &'a [u8],
     hunk: u32,

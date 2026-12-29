@@ -21,288 +21,50 @@
 //! up here, so a caller cannot pin an annotation to bytes this project does not
 //! describe.
 
+use super::Answer;
+use super::export::withheld_edit;
+use super::project::open_project;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedMode, NormalizedProjectEdit};
+use crate::output::{DestinationKind, PlannedOutput, WritePlan};
 use crate::protocol::Status;
-use crate::request::{OperationName, ProjectEdit, ProjectEditTarget};
+use crate::request::{ProjectEdit, ProjectEditTarget};
 use crate::response::{
-    EditedDocument, FormattedDocument, ImportAmbiguity, OperationOutcome, OperationResult,
-    ProjectEditResult, ProjectFormatResult, ProjectMigrateResult, ResolvedRebase, SourcePin,
+    EditedDocument, FormattedDocument, ImportAmbiguity, OperationResult, ProjectEditResult,
+    ProjectFormatResult, ProjectMigrateResult, ResolvedRebase, SourcePin,
 };
 
 pub(crate) fn run(
     request: &NormalizedProjectEdit,
-    context: &ExecutionContext<'_>,
     mode: &NormalizedMode,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    context: &ExecutionContext<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let refused = |diagnostics, digest| OperationOutcome {
-        operation: OperationName::ProjectEdit,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    };
-    let Some(root) = context
-        .resolver()
-        .root()
-        .map(|root| root.join(request.project.path.as_str()))
-    else {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::ProjectUnreadable,
-            "this context serves no directory, so no project can be located",
-        ));
-        return refused(diagnostics, digest);
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let (root, loaded) = open_project(context, &request.project)?;
     events.emit(OperationEvent::Progress {
         phase: "load_project",
         completed: 1,
         total: Some(1),
     });
 
-    let mut edits = Vec::with_capacity(request.edits.len());
     let mut rebases = Vec::new();
-    for edit in &request.edits {
-        match edit {
-            ProjectEdit::Rename { id, name } => edits.push(amiga_project::Edit::Rename {
-                id: id.clone(),
-                name: name.clone(),
-            }),
-            ProjectEdit::Annotate {
-                id,
-                kind,
-                target,
-                name,
-                classification,
-            } => {
-                // An annotation *about an annotation* is a comment, and the
-                // format has a variant for it. Refused here rather than written
-                // as a `region` with no bytes behind it.
-                if let ProjectEditTarget::Entity { entity_id } = target {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            DiagnosticCode::RequestMalformed,
-                            format!(
-                                "an annotation is about bytes, not about {entity_id}; \
-                                 comment on it instead"
-                            ),
-                        )
-                        .at("$.request.arguments.edits"),
-                    );
-                    return refused(diagnostics, digest);
-                }
-                match resolve_target(&loaded, target) {
-                    Ok(target) => edits.push(amiga_project::Edit::Annotate {
-                        id: id.clone(),
-                        kind: kind.clone(),
-                        target,
-                        name: name.clone(),
-                        classification: classification.clone(),
-                    }),
-                    Err(reason) => {
-                        diagnostics.push(
-                            Diagnostic::error(DiagnosticCode::ProjectContradicted, reason)
-                                .at("$.request.arguments.edits"),
-                        );
-                        return refused(diagnostics, digest);
-                    }
-                }
-            }
-            ProjectEdit::Comment {
-                id,
-                target,
-                placement,
-                text,
-            } => {
-                let subject = match target {
-                    ProjectEditTarget::Entity { entity_id } => {
-                        amiga_project::edit::CommentSubject::Entity {
-                            entity_id: entity_id.clone(),
-                        }
-                    }
-                    bytes => match resolve_target(&loaded, bytes) {
-                        Ok(target) => amiga_project::edit::CommentSubject::Bytes(Box::new(target)),
-                        Err(reason) => {
-                            diagnostics.push(
-                                Diagnostic::error(DiagnosticCode::ProjectContradicted, reason)
-                                    .at("$.request.arguments.edits"),
-                            );
-                            return refused(diagnostics, digest);
-                        }
-                    },
-                };
-                edits.push(amiga_project::Edit::Comment {
-                    id: id.clone(),
-                    on: subject,
-                    placement: placement.clone(),
-                    text: text.clone(),
-                });
-            }
-            ProjectEdit::Remove { id } => {
-                edits.push(amiga_project::Edit::Remove { id: id.clone() });
-            }
-            ProjectEdit::DefineResource {
-                id,
-                kind,
-                name,
-                target,
-                parameters,
-                export_media_type,
-                notes,
-            }
-            | ProjectEdit::UpdateResource {
-                id,
-                kind,
-                name,
-                target,
-                parameters,
-                export_media_type,
-                notes,
-            } => {
-                let target = match resolve_target(&loaded, target) {
-                    Ok(target) => target,
-                    Err(reason) => {
-                        diagnostics.push(
-                            Diagnostic::error(DiagnosticCode::ProjectContradicted, reason)
-                                .at("$.request.arguments.edits"),
-                        );
-                        return refused(diagnostics, digest);
-                    }
-                };
-                let resource = match build_resource(
-                    id,
-                    kind,
-                    name,
-                    &target,
-                    parameters,
-                    export_media_type.as_deref(),
-                    notes.as_deref(),
-                ) {
-                    Ok(resource) => resource,
-                    Err(reason) => {
-                        diagnostics.push(
-                            Diagnostic::error(DiagnosticCode::RequestMalformed, reason)
-                                .at("$.request.arguments.edits"),
-                        );
-                        return refused(diagnostics, digest);
-                    }
-                };
-                edits.push(if matches!(edit, ProjectEdit::DefineResource { .. }) {
-                    amiga_project::Edit::DefineResource { resource }
-                } else {
-                    amiga_project::Edit::UpdateResource { resource }
-                });
-            }
-            ProjectEdit::RemoveResource { id } => {
-                edits.push(amiga_project::Edit::RemoveResource { id: id.clone() });
-            }
-            ProjectEdit::DefineType { definition } | ProjectEdit::UpdateType { definition } => {
-                let parsed: amiga_project::document::TypeDefinition =
-                    match serde_json::from_value(serde_json::Value::Object(definition.clone())) {
-                        Ok(parsed) => parsed,
-                        Err(error) => {
-                            diagnostics.push(
-                                Diagnostic::error(
-                                    DiagnosticCode::RequestMalformed,
-                                    format!(
-                                        "a type definition this format does not define: {error}"
-                                    ),
-                                )
-                                .at("$.request.arguments.edits"),
-                            );
-                            return refused(diagnostics, digest);
-                        }
-                    };
-                let definition = Box::new(parsed);
-                edits.push(if matches!(edit, ProjectEdit::DefineType { .. }) {
-                    amiga_project::Edit::DefineType { definition }
-                } else {
-                    amiga_project::Edit::UpdateType { definition }
-                });
-            }
-            ProjectEdit::RemoveType { id } => {
-                edits.push(amiga_project::Edit::RemoveType { id: id.clone() });
-            }
-            ProjectEdit::RemoveArtifact { id } => {
-                edits.push(amiga_project::Edit::RemoveArtifact { id: id.clone() });
-            }
-            ProjectEdit::RegisterCapture {
-                id,
-                name,
-                size,
-                sha256,
-                notes,
-                path,
-            } => match capture_source(&root, id, name, *size, sha256, notes, path.as_deref()) {
-                Ok(source) => edits.push(amiga_project::Edit::RegisterSource {
-                    source: Box::new(source),
-                }),
-                Err(reason) => {
-                    diagnostics.push(
-                        Diagnostic::error(DiagnosticCode::ProjectContradicted, reason)
-                            .at("$.request.arguments.edits"),
-                    );
-                    return refused(diagnostics, digest);
-                }
-            },
-            ProjectEdit::Rebase { id } => match rebase_target(&loaded, id) {
-                Ok((object_id, object_sha256)) => {
-                    edits.push(amiga_project::Edit::Rebase {
-                        id: id.clone(),
-                        object_sha256: object_sha256.clone(),
-                    });
-                    rebases.push(ResolvedRebase {
-                        id: id.clone(),
-                        object_id,
-                        object_sha256,
-                    });
-                }
-                Err(reason) => {
-                    diagnostics.push(
-                        Diagnostic::error(DiagnosticCode::ProjectContradicted, reason)
-                            .at("$.request.arguments.edits"),
-                    );
-                    return refused(diagnostics, digest);
-                }
-            },
-        }
-    }
+    let edits = request
+        .edits
+        .iter()
+        .map(|edit| resolve_edit(edit, &root, &loaded, &mut rebases))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let documents = loaded.project.root.documents.clone();
-    let plan = match amiga_project::EditPlan::prepare(&root, &documents, edits) {
-        Ok(plan) => plan,
-        Err(error) => {
-            diagnostics.push(
-                Diagnostic::error(DiagnosticCode::ProjectContradicted, error.to_string())
-                    .at("$.request.arguments.edits"),
-            );
-            return refused(diagnostics, digest);
-        }
-    };
-    let preview = match plan.preview() {
-        Ok(preview) => preview,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectContradicted,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
+    let plan = amiga_project::EditPlan::prepare(&root, &documents, edits).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::ProjectContradicted, error.to_string())
+            .at("$.request.arguments.edits")
+    })?;
+    let preview = plan.preview().map_err(|error| {
+        Diagnostic::error(DiagnosticCode::ProjectContradicted, error.to_string())
+    })?;
 
     let mut described: Vec<EditedDocument> = preview
         .iter()
@@ -328,7 +90,7 @@ pub(crate) fn run(
         "edits": request.edits,
         "rebases": rebases
             .iter()
-            .map(|rebase: &ResolvedRebase| serde_json::json!({
+            .map(|rebase| serde_json::json!({
                 "id": rebase.id,
                 "object_id": rebase.object_id,
                 "object_sha256": rebase.object_sha256,
@@ -346,77 +108,187 @@ pub(crate) fn run(
     });
     let plan_sha256 = amiga_core::sha256(canonical.to_string().as_bytes());
 
-    let (committed, written) = match mode {
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "`project.edit` writes; ask for `prepare` or `commit_reviewed`",
-            ));
-            return refused(diagnostics, digest);
-        }
-        NormalizedMode::Prepare => (false, Vec::new()),
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => {
-            if *approved_plan_sha256 != plan_sha256 {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::OutputPlanChanged,
-                    format!(
-                        "the approved plan {approved_plan_sha256} is not the plan this request \
-                         produces ({plan_sha256})"
-                    ),
-                ));
-                let mut outcome = refused(diagnostics, digest);
-                outcome.status = Status::Conflict;
-                outcome.result = Some(OperationResult::ProjectEdit(ProjectEditResult {
-                    rebases,
-                    documents: described,
-                    plan_sha256,
-                    committed: false,
-                    written: Vec::new(),
-                }));
-                return outcome;
-            }
-            match plan.apply() {
-                Ok(changed) => (true, changed),
-                Err(error) => {
-                    let conflict = matches!(error, amiga_project::EditError::Conflict { .. });
-                    diagnostics.push(Diagnostic::error(
-                        if conflict {
-                            DiagnosticCode::OutputPlanChanged
-                        } else {
-                            DiagnosticCode::OutputDestinationRefused
-                        },
-                        error.to_string(),
-                    ));
-                    let mut outcome = refused(diagnostics, digest);
-                    if conflict {
-                        outcome.status = Status::Conflict;
-                    }
-                    return outcome;
-                }
-            }
-        }
+    let result = |committed, written| {
+        Some(OperationResult::ProjectEdit(ProjectEditResult {
+            rebases,
+            documents: described,
+            plan_sha256: plan_sha256.clone(),
+            committed,
+            written,
+        }))
     };
-
-    let result = ProjectEditResult {
-        rebases,
-        documents: described,
-        plan_sha256,
-        committed,
-        written,
-    };
-    OperationOutcome {
-        operation: OperationName::ProjectEdit,
-        status: if committed {
-            Status::Success
-        } else {
-            Status::Prepared
-        },
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectEdit(result)),
+    if let Some(status) = withheld_edit(&plan_sha256, mode, diagnostics)? {
+        return Ok((status, result(false, Vec::new())));
     }
+
+    match plan.apply() {
+        Ok(changed) => Ok((Status::Success, result(true, changed))),
+        // The documents moved on between the review and the write, which is the
+        // same finding as a changed plan and reports the same way.
+        Err(error @ amiga_project::EditError::Conflict { .. }) => {
+            diagnostics.push(Diagnostic::error(
+                DiagnosticCode::OutputPlanChanged,
+                error.to_string(),
+            ));
+            Ok((Status::Conflict, None))
+        }
+        Err(error) => Err(Diagnostic::error(
+            DiagnosticCode::OutputDestinationRefused,
+            error.to_string(),
+        )),
+    }
+}
+
+/// One requested edit as the project crate applies it, with everything the
+/// caller left to be looked up — an object's digest, a rebase's target — read
+/// from the loaded project.
+///
+/// A rebase also lands in `rebases`, because what it resolved to is part of
+/// what the caller reviews.
+fn resolve_edit(
+    edit: &ProjectEdit,
+    root: &std::path::Path,
+    loaded: &amiga_project::Loaded,
+    rebases: &mut Vec<ResolvedRebase>,
+) -> Result<amiga_project::Edit, Diagnostic> {
+    use amiga_project::Edit;
+
+    let refused = |code: DiagnosticCode, reason: String| {
+        Diagnostic::error(code, reason).at("$.request.arguments.edits")
+    };
+    let malformed = |reason| refused(DiagnosticCode::RequestMalformed, reason);
+    let contradicted = |reason| refused(DiagnosticCode::ProjectContradicted, reason);
+
+    Ok(match edit {
+        ProjectEdit::Rename { id, name } => Edit::Rename {
+            id: id.clone(),
+            name: name.clone(),
+        },
+        ProjectEdit::Annotate {
+            id,
+            kind,
+            target,
+            name,
+            classification,
+        } => {
+            // An annotation *about an annotation* is a comment, and the
+            // format has a variant for it. Refused here rather than written
+            // as a `region` with no bytes behind it.
+            if let ProjectEditTarget::Entity { entity_id } = target {
+                return Err(malformed(format!(
+                    "an annotation is about bytes, not about {entity_id}; comment on it instead"
+                )));
+            }
+            Edit::Annotate {
+                id: id.clone(),
+                kind: kind.clone(),
+                target: resolve_target(loaded, target).map_err(contradicted)?,
+                name: name.clone(),
+                classification: classification.clone(),
+            }
+        }
+        ProjectEdit::Comment {
+            id,
+            target,
+            placement,
+            text,
+        } => {
+            let on = match target {
+                ProjectEditTarget::Entity { entity_id } => {
+                    amiga_project::edit::CommentSubject::Entity {
+                        entity_id: entity_id.clone(),
+                    }
+                }
+                bytes => amiga_project::edit::CommentSubject::Bytes(Box::new(
+                    resolve_target(loaded, bytes).map_err(contradicted)?,
+                )),
+            };
+            Edit::Comment {
+                id: id.clone(),
+                on,
+                placement: placement.clone(),
+                text: text.clone(),
+            }
+        }
+        ProjectEdit::Remove { id } => Edit::Remove { id: id.clone() },
+        ProjectEdit::DefineResource {
+            id,
+            kind,
+            name,
+            target,
+            parameters,
+            export_media_type,
+            notes,
+        }
+        | ProjectEdit::UpdateResource {
+            id,
+            kind,
+            name,
+            target,
+            parameters,
+            export_media_type,
+            notes,
+        } => {
+            let target = resolve_target(loaded, target).map_err(contradicted)?;
+            let resource = build_resource(
+                id,
+                kind,
+                name,
+                &target,
+                parameters,
+                export_media_type.as_deref(),
+                notes.as_deref(),
+            )
+            .map_err(malformed)?;
+            if matches!(edit, ProjectEdit::DefineResource { .. }) {
+                Edit::DefineResource { resource }
+            } else {
+                Edit::UpdateResource { resource }
+            }
+        }
+        ProjectEdit::RemoveResource { id } => Edit::RemoveResource { id: id.clone() },
+        ProjectEdit::DefineType { definition } | ProjectEdit::UpdateType { definition } => {
+            let definition = serde_json::from_value(serde_json::Value::Object(definition.clone()))
+                .map(Box::new)
+                .map_err(|error| {
+                    malformed(format!(
+                        "a type definition this format does not define: {error}"
+                    ))
+                })?;
+            if matches!(edit, ProjectEdit::DefineType { .. }) {
+                Edit::DefineType { definition }
+            } else {
+                Edit::UpdateType { definition }
+            }
+        }
+        ProjectEdit::RemoveType { id } => Edit::RemoveType { id: id.clone() },
+        ProjectEdit::RemoveArtifact { id } => Edit::RemoveArtifact { id: id.clone() },
+        ProjectEdit::RegisterCapture {
+            id,
+            name,
+            size,
+            sha256,
+            notes,
+            path,
+        } => Edit::RegisterSource {
+            source: Box::new(
+                capture_source(root, id, name, *size, sha256, notes, path.as_deref())
+                    .map_err(contradicted)?,
+            ),
+        },
+        ProjectEdit::Rebase { id } => {
+            let (object_id, object_sha256) = rebase_target(loaded, id).map_err(contradicted)?;
+            rebases.push(ResolvedRebase {
+                id: id.clone(),
+                object_id,
+                object_sha256: object_sha256.clone(),
+            });
+            Edit::Rebase {
+                id: id.clone(),
+                object_sha256,
+            }
+        }
+    })
 }
 
 /// The source a `register_capture` records, with the bytes checked against the
@@ -664,40 +536,12 @@ fn object_digest(loaded: &amiga_project::Loaded, object_id: &str) -> Result<Stri
 /// property a canonicalizer exists to have.
 pub(crate) fn format(
     request: &crate::normalize::NormalizedProject,
-    context: &ExecutionContext<'_>,
     mode: &NormalizedMode,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    context: &ExecutionContext<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let refused = |diagnostics, digest| OperationOutcome {
-        operation: OperationName::ProjectFormat,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    };
-    let Some(root) = context
-        .resolver()
-        .root()
-        .map(|root| root.join(request.path.as_str()))
-    else {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::ProjectUnreadable,
-            "this context serves no directory, so no project can be located",
-        ));
-        return refused(diagnostics, digest);
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::ProjectUnreadable,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let (root, loaded) = open_project(context, request)?;
     events.emit(OperationEvent::Progress {
         phase: "load_project",
         completed: 1,
@@ -719,26 +563,18 @@ pub(crate) fn format(
     let mut canonical_text = Vec::with_capacity(paths.len());
     for relative in paths {
         let path = root.join(&relative);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) => {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::ProjectUnreadable,
-                    format!("failed to read {relative}: {error}"),
-                ));
-                return refused(diagnostics, digest);
-            }
-        };
-        let value: serde_json::Value = match serde_json::from_str(&text) {
-            Ok(value) => value,
-            Err(error) => {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::ProjectUnreadable,
-                    format!("{relative} is not valid JSON: {error}"),
-                ));
-                return refused(diagnostics, digest);
-            }
-        };
+        let text = std::fs::read_to_string(&path).map_err(|error| {
+            Diagnostic::error(
+                DiagnosticCode::ProjectUnreadable,
+                format!("failed to read {relative}: {error}"),
+            )
+        })?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+            Diagnostic::error(
+                DiagnosticCode::ProjectUnreadable,
+                format!("{relative} is not valid JSON: {error}"),
+            )
+        })?;
         let formatted = amiga_project::format_document(&value);
         documents.push(FormattedDocument {
             path: relative.clone(),
@@ -762,73 +598,33 @@ pub(crate) fn format(
     });
     let plan_sha256 = amiga_core::sha256(canonical.to_string().as_bytes());
 
-    let (committed, written) = match mode {
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "`project.format` writes; ask for `prepare` or `commit_reviewed`",
-            ));
-            return refused(diagnostics, digest);
-        }
-        NormalizedMode::Prepare => (false, Vec::new()),
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => {
-            if *approved_plan_sha256 != plan_sha256 {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::OutputPlanChanged,
-                    format!(
-                        "the approved plan {approved_plan_sha256} is not the plan this request \
-                         produces ({plan_sha256})"
-                    ),
-                ));
-                let mut outcome = refused(diagnostics, digest);
-                outcome.status = Status::Conflict;
-                outcome.result = Some(OperationResult::ProjectFormat(ProjectFormatResult {
-                    documents,
-                    unformatted,
-                    plan_sha256,
-                    committed: false,
-                    written: Vec::new(),
-                }));
-                return outcome;
-            }
-            let mut written = Vec::new();
-            for ((relative, formatted), entry) in canonical_text.iter().zip(&documents) {
-                if entry.canonical {
-                    continue;
-                }
-                if let Err(error) = std::fs::write(root.join(relative), formatted.as_bytes()) {
-                    diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::OutputDestinationRefused,
-                        format!("failed to write {relative}: {error}"),
-                    ));
-                    return refused(diagnostics, digest);
-                }
-                written.push(relative.clone());
-            }
-            (true, written)
-        }
+    let result = |committed, documents, written| {
+        Some(OperationResult::ProjectFormat(ProjectFormatResult {
+            documents,
+            unformatted,
+            plan_sha256: plan_sha256.clone(),
+            committed,
+            written,
+        }))
     };
-
-    let result = ProjectFormatResult {
-        documents,
-        unformatted,
-        plan_sha256,
-        committed,
-        written,
-    };
-    OperationOutcome {
-        operation: OperationName::ProjectFormat,
-        status: if committed {
-            Status::Success
-        } else {
-            Status::Prepared
-        },
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectFormat(result)),
+    if let Some(status) = withheld_edit(&plan_sha256, mode, diagnostics)? {
+        return Ok((status, result(false, documents, Vec::new())));
     }
+
+    let mut written = Vec::new();
+    for ((relative, formatted), entry) in canonical_text.iter().zip(&documents) {
+        if entry.canonical {
+            continue;
+        }
+        std::fs::write(root.join(relative), formatted.as_bytes()).map_err(|error| {
+            Diagnostic::error(
+                DiagnosticCode::OutputDestinationRefused,
+                format!("failed to write {relative}: {error}"),
+            )
+        })?;
+        written.push(relative.clone());
+    }
+    Ok((Status::Success, result(true, documents, written)))
 }
 
 /// `project.migrate` — a legacy `amiga-re.toml` converted into project
@@ -851,66 +647,21 @@ pub(crate) fn format(
 /// caller deciding whether to commit an import is deciding about exactly those.
 pub(crate) fn migrate(
     request: &crate::normalize::NormalizedProjectMigrate,
-    context: &ExecutionContext<'_>,
     mode: &NormalizedMode,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    context: &ExecutionContext<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let refused = |diagnostics, digest| OperationOutcome {
-        operation: OperationName::ProjectMigrate,
-        status: Status::Error,
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: None,
-    };
-    let source = match context.resolve_source(&request.config, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                crate::source::SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                crate::source::SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                crate::source::SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return refused(diagnostics, digest);
-        }
-    };
-    let text = match std::str::from_utf8(source.bytes()) {
-        Ok(text) => text,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::SourceUnreadable,
-                format!("the config is not UTF-8: {error}"),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
-    let config = match amiga_core::Config::from_toml(text) {
-        Ok(config) => config,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::SourceUnreadable,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
-    let destination = match context.destinations().resolve(&request.destination) {
-        Ok(path) => path,
-        Err(error) => {
-            let code = match error {
-                crate::output::DestinationError::Unavailable => {
-                    DiagnosticCode::OutputDestinationUnavailable
-                }
-                crate::output::DestinationError::Unusable { .. } => {
-                    DiagnosticCode::OutputDestinationUnusable
-                }
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return refused(diagnostics, digest);
-        }
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.config, request.maximum_input_bytes)?;
+    let text = std::str::from_utf8(source.bytes()).map_err(|error| {
+        Diagnostic::error(
+            DiagnosticCode::SourceUnreadable,
+            format!("the config is not UTF-8: {error}"),
+        )
+    })?;
+    let config = amiga_core::Config::from_toml(text)
+        .map_err(|error| Diagnostic::error(DiagnosticCode::SourceUnreadable, error.to_string()))?;
+    let destination = context.destinations().resolve(&request.destination)?;
 
     let image = request
         .image
@@ -956,118 +707,52 @@ pub(crate) fn migrate(
         .collect();
     // Built either way: it is what validates every relative path, rejects a
     // duplicate, and refuses a file that is also a directory.
-    let staged = match amiga_core::ExtractionPlan::new(files, Vec::new()) {
-        Ok(staged) => staged,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::OutputDestinationUnusable,
-                error.to_string(),
-            ));
-            return refused(diagnostics, digest);
-        }
-    };
+    let staged = amiga_core::ExtractionPlan::new(files, Vec::new()).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::OutputDestinationUnusable, error.to_string())
+    })?;
 
     let kind = if request.in_place {
-        crate::output::DestinationKind::DirectoryContents
+        DestinationKind::DirectoryContents
     } else {
-        crate::output::DestinationKind::Directory
+        DestinationKind::Directory
     };
-    let plan = crate::output::WritePlan::new(
+    let plan = WritePlan::new(
         &request.destination,
         kind,
         request.policy,
         staged
             .files()
             .iter()
-            .map(|file| crate::output::PlannedOutput {
-                path: file.path.to_string_lossy().replace('\\', "/"),
-                size: file.bytes.len() as u64,
-                sha256: amiga_core::sha256(&file.bytes),
+            .map(|file| {
+                PlannedOutput::new(file.path.to_string_lossy().replace('\\', "/"), &file.bytes)
             })
             .collect(),
         Vec::new(),
     );
 
-    let pin = SourcePin {
-        size: source.size(),
-        sha256: source.sha256().to_owned(),
-    };
-    let committed = match mode {
-        NormalizedMode::Read => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::RequestExecutionModeUnsupported,
-                "`project.migrate` writes; ask for `prepare` or `commit_reviewed`",
-            ));
-            return refused(diagnostics, digest);
-        }
-        NormalizedMode::Prepare => false,
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => {
-            if !plan.is_approved_by(approved_plan_sha256) {
-                diagnostics.push(Diagnostic::error(
-                    DiagnosticCode::OutputPlanChanged,
-                    format!(
-                        "the approved plan {approved_plan_sha256} is not the plan this request \
-                         produces ({})",
-                        plan.plan_sha256
-                    ),
-                ));
-                let mut outcome = refused(diagnostics, digest);
-                outcome.status = Status::Conflict;
-                outcome.result = Some(OperationResult::ProjectMigrate(ProjectMigrateResult {
-                    source: pin,
-                    ambiguities,
-                    plan,
-                    committed: false,
-                }));
-                return outcome;
-            }
-            let manifest = import_manifest(&request.config, &ambiguities, &plan);
-            let written = if request.in_place {
-                staged.commit_into(
-                    &destination,
-                    request.policy.permits_replacement(),
-                    IMPORT_MANIFEST_NAME,
-                    &manifest,
-                )
-            } else {
-                staged.commit(
-                    &destination,
-                    request.policy.permits_replacement(),
-                    IMPORT_MANIFEST_NAME,
-                    &manifest,
-                )
-            };
-            match written {
-                Ok(_) => true,
-                Err(error) => {
-                    diagnostics.push(Diagnostic::error(
-                        DiagnosticCode::OutputDestinationRefused,
-                        error.to_string(),
-                    ));
-                    return refused(diagnostics, digest);
-                }
-            }
-        }
-    };
-
-    OperationOutcome {
-        operation: OperationName::ProjectMigrate,
-        status: if committed {
-            Status::Success
-        } else {
-            Status::Prepared
-        },
-        diagnostics,
-        normalized_request_sha256: Some(digest),
-        result: Some(OperationResult::ProjectMigrate(ProjectMigrateResult {
-            source: pin,
+    let manifest = import_manifest(&request.config, &ambiguities, &plan);
+    let result = |committed| {
+        Some(OperationResult::ProjectMigrate(ProjectMigrateResult {
+            source: SourcePin::of(&source),
             ambiguities,
-            plan,
+            plan: plan.clone(),
             committed,
-        })),
+        }))
+    };
+    if let Some(status) = withheld_edit(&plan.plan_sha256, mode, diagnostics)? {
+        return Ok((status, result(false)));
     }
+
+    let replace = request.policy.permits_replacement();
+    let written = if request.in_place {
+        staged.commit_into(&destination, replace, IMPORT_MANIFEST_NAME, &manifest)
+    } else {
+        staged.commit(&destination, replace, IMPORT_MANIFEST_NAME, &manifest)
+    };
+    written.map_err(|error| {
+        Diagnostic::error(DiagnosticCode::OutputDestinationRefused, error.to_string())
+    })?;
+    Ok((Status::Success, result(true)))
 }
 
 /// The provenance document an owned-directory import writes beside its files.
@@ -1076,7 +761,7 @@ const IMPORT_MANIFEST_NAME: &str = "import-manifest.json";
 fn import_manifest(
     config: &crate::normalize::NormalizedSource,
     ambiguities: &[ImportAmbiguity],
-    plan: &crate::output::WritePlan,
+    plan: &WritePlan,
 ) -> Vec<u8> {
     // Serialized once, so the bytes written are the bytes the plan describes.
     serde_json::to_vec_pretty(&serde_json::json!({

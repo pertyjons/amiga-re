@@ -470,7 +470,7 @@ pub(crate) fn owner_has_invalidating_unresolved_flow(
         let Some(decoded) = analysis.instructions.get(&flow.address) else {
             return true;
         };
-        if Isa::from(decoded.instruction.opcode) != Isa::Jsr {
+        if decoded.isa() != Isa::Jsr {
             return true;
         }
         let Operands::EffectiveAddress(mode) = decoded.instruction.operands else {
@@ -519,9 +519,7 @@ fn address_register_candidate(
     decoded: &DecodedInstruction,
 ) -> Option<(u8, &DecodedInstruction, CandidateSource)> {
     match decoded.instruction.operands {
-        Operands::RegisterEffectiveAddress(register, mode)
-            if Isa::from(decoded.instruction.opcode) == Isa::Lea =>
-        {
+        Operands::RegisterEffectiveAddress(register, mode) if decoded.isa() == Isa::Lea => {
             Some((register, decoded, CandidateSource::Address(mode)))
         }
         Operands::SizeEffectiveAddressEffectiveAddress(
@@ -863,10 +861,7 @@ pub(crate) fn constant_before_with(
 /// the decoder cannot name — both clobber the propagated state because nothing
 /// here can say what they left in the registers.
 fn is_call(decoded: &DecodedInstruction) -> bool {
-    matches!(
-        Isa::from(decoded.instruction.opcode),
-        Isa::Jsr | Isa::Bsr | Isa::Unknown
-    )
+    matches!(decoded.isa(), Isa::Jsr | Isa::Bsr | Isa::Unknown)
 }
 
 /// Whether an instruction may replace any part of the named register.
@@ -880,7 +875,7 @@ pub(crate) fn writes_register(
         return decoded.movec_destination() == Some((kind == RegisterKind::Address, register));
     }
     is_call(decoded)
-        || Isa::from(decoded.instruction.opcode) == Isa::Trap
+        || decoded.isa() == Isa::Trap
         || register_write(
             decoded,
             kind,
@@ -907,7 +902,7 @@ fn register_write(
     register: u8,
     options: OperandOptions<'_>,
 ) -> Option<RegisterWrite> {
-    let isa = Isa::from(decoded.instruction.opcode);
+    let isa = decoded.isa();
     let target = match kind {
         RegisterKind::Data => AddressingMode::Drd(register),
         RegisterKind::Address => AddressingMode::Ard(register),
@@ -967,14 +962,7 @@ fn register_write(
                 AddressingMode::Immediate(immediate) if is_long(size) => {
                     Some(address_operand(decoded, immediate, options))
                 }
-                source if is_long(size) => direct_register(source)
-                    .map(|(kind, register)| RegisterWrite::Copy(kind, register))
-                    .or_else(|| {
-                        symbolic_memory(decoded, source, options).map(|location| {
-                            RegisterWrite::Symbolic(SymbolicSubject::Contents, location)
-                        })
-                    })
-                    .or(Some(RegisterWrite::Unknown)),
+                source if is_long(size) => Some(longword_read(decoded, source, options)),
                 source => Some(symbolic_memory(decoded, source, options).map_or(
                     RegisterWrite::Unknown,
                     |location| {
@@ -1006,14 +994,7 @@ fn register_write(
                 AddressingMode::Immediate(immediate) => {
                     value(i32::from(immediate as u16 as i16) as u32)
                 }
-                source if is_long(size) => direct_register(source)
-                    .map(|(kind, register)| RegisterWrite::Copy(kind, register))
-                    .or_else(|| {
-                        symbolic_memory(decoded, source, options).map(|location| {
-                            RegisterWrite::Symbolic(SymbolicSubject::Contents, location)
-                        })
-                    })
-                    .or(Some(RegisterWrite::Unknown)),
+                source if is_long(size) => Some(longword_read(decoded, source, options)),
                 source => {
                     Some(symbolic_memory(decoded, source, options).map_or(
                         RegisterWrite::Unknown,
@@ -1254,6 +1235,21 @@ fn register_write(
         | Operands::Displacement(_)
         | Operands::ConditionDisplacement(..) => None,
     }
+}
+
+/// What a longword move from a register or memory `source` leaves in its
+/// destination.
+fn longword_read(
+    decoded: &DecodedInstruction,
+    source: AddressingMode,
+    options: OperandOptions<'_>,
+) -> RegisterWrite {
+    if let Some((kind, register)) = direct_register(source) {
+        return RegisterWrite::Copy(kind, register);
+    }
+    symbolic_memory(decoded, source, options).map_or(RegisterWrite::Unknown, |location| {
+        RegisterWrite::Symbolic(SymbolicSubject::Contents, location)
+    })
 }
 
 /// Whether writing `destination` overwrites `target`.

@@ -9,55 +9,25 @@
 //! a list that silently held one fewer entry than the file declares would be the
 //! kind of quiet loss this toolkit exists to avoid.
 
+use super::Answer;
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::NormalizedHunkList;
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{
-    HunkListResult, HunkRelocation, HunkSegment, OperationOutcome, OperationResult, SourcePin,
-};
-use crate::source::SourceError;
+use crate::response::{HunkListResult, HunkRelocation, HunkSegment, OperationResult, SourcePin};
 
 pub(crate) fn run(
     request: &NormalizedHunkList,
     context: &ExecutionContext<'_>,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::AnalysisHunkList,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
+) -> Answer {
+    let source = context.resolve_source(&request.source, request.maximum_input_bytes)?;
 
-    let source = match context.resolve_source(&request.source, request.maximum_input_bytes) {
-        Ok(source) => source,
-        Err(error) => {
-            let code = match error {
-                SourceError::Missing { .. } => DiagnosticCode::SourceMissing,
-                SourceError::TooLarge { .. } => DiagnosticCode::SourceTooLarge,
-                SourceError::Unreadable { .. } => DiagnosticCode::SourceUnreadable,
-            };
-            diagnostics.push(Diagnostic::error(code, error.to_string()));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
-
-    let executable = match amiga_hunk::Executable::parse(source.bytes()) {
-        Ok(executable) => executable,
-        Err(error) => {
-            diagnostics.push(Diagnostic::error(
-                DiagnosticCode::AnalysisHunkUnreadable,
-                error.to_string(),
-            ));
-            return outcome(Status::Error, diagnostics, None);
-        }
-    };
+    let executable = amiga_hunk::Executable::parse(source.bytes()).map_err(|error| {
+        Diagnostic::error(DiagnosticCode::AnalysisHunkUnreadable, error.to_string())
+    })?;
     events.emit(OperationEvent::Progress {
         phase: "parse_hunks",
         completed: executable.segments.len() as u64,
@@ -112,17 +82,13 @@ pub(crate) fn run(
     }
 
     let result = HunkListResult {
-        source: SourcePin {
-            size: source.size(),
-            sha256: source.sha256().to_owned(),
-        },
+        source: SourcePin::of(&source),
         first_hunk: executable.first_hunk,
         last_hunk: executable.last_hunk,
         segments,
     };
-    outcome(
+    Ok((
         Status::Success,
-        diagnostics,
         Some(OperationResult::AnalysisHunkList(result)),
-    )
+    ))
 }

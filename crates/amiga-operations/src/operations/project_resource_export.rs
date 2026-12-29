@@ -29,16 +29,16 @@
 
 use amiga_project::document::Resource;
 
+use super::export::withheld_edit;
+use super::project::open_project;
+use super::{Answer, hex};
 use crate::context::ExecutionContext;
 use crate::diagnostics::{Diagnostic, DiagnosticCode};
 use crate::events::{BoundedSink, EventSink, OperationEvent};
 use crate::normalize::{NormalizedMode, NormalizedResourceExport};
 use crate::output::{DestinationKind, PlannedOutput, WritePlan};
 use crate::protocol::Status;
-use crate::request::OperationName;
-use crate::response::{
-    OperationOutcome, OperationResult, ResourceExportResult, SupersededArtifact,
-};
+use crate::response::{OperationResult, ResourceExportResult, SupersededArtifact};
 
 /// What this build calls itself in an artifact's provenance, and in its key.
 ///
@@ -49,53 +49,12 @@ pub(crate) const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(crate) fn run(
     request: &NormalizedResourceExport,
-    context: &ExecutionContext<'_>,
     mode: &NormalizedMode,
-    mut diagnostics: Vec<Diagnostic>,
-    digest: String,
+    context: &ExecutionContext<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
     events: &mut BoundedSink<'_>,
-) -> OperationOutcome {
-    let outcome = |status, diagnostics, result| OperationOutcome {
-        operation: OperationName::ProjectResourceExport,
-        status,
-        diagnostics,
-        normalized_request_sha256: Some(digest.clone()),
-        result,
-    };
-    let refuse = |code, message: String, mut diagnostics: Vec<Diagnostic>| {
-        diagnostics.push(Diagnostic::error(code, message));
-        diagnostics
-    };
-
-    let Some(root) = context
-        .resolver()
-        .root()
-        .map(|root| root.join(request.project.path.as_str()))
-    else {
-        return outcome(
-            Status::Error,
-            refuse(
-                DiagnosticCode::ProjectUnreadable,
-                "this context serves no directory, so no project can be located".to_owned(),
-                diagnostics,
-            ),
-            None,
-        );
-    };
-    let loaded = match amiga_project::load(&root) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            return outcome(
-                Status::Error,
-                refuse(
-                    DiagnosticCode::ProjectUnreadable,
-                    error.to_string(),
-                    diagnostics,
-                ),
-                None,
-            );
-        }
-    };
+) -> Answer {
+    let (root, loaded) = open_project(context, &request.project)?;
     let project = &loaded.project;
 
     let Some(resource) = project
@@ -104,50 +63,25 @@ pub(crate) fn run(
         .flat_map(|document| &document.resources)
         .find(|candidate| candidate.id() == &request.resource)
     else {
-        return outcome(
-            Status::Error,
-            refuse(
-                DiagnosticCode::ProjectContradicted,
-                format!("no resource {} in this project", request.resource),
-                diagnostics,
-            ),
-            None,
-        );
+        return Err(Diagnostic::error(
+            DiagnosticCode::ProjectContradicted,
+            format!("no resource {} in this project", request.resource),
+        ));
     };
 
     // The key first: it decides the destination, so a resource whose recipe
     // cannot be resolved is refused before anything is decoded.
-    let recipe_key = match amiga_project::artifact_key(project, resource, TOOL, TOOL_VERSION) {
-        Ok(key) => key,
-        Err(error) => {
-            return outcome(
-                Status::Error,
-                refuse(
-                    DiagnosticCode::ProjectContradicted,
-                    error.to_string(),
-                    diagnostics,
-                ),
-                None,
-            );
-        }
-    };
+    let recipe_key =
+        amiga_project::artifact_key(project, resource, TOOL, TOOL_VERSION).map_err(|error| {
+            Diagnostic::error(DiagnosticCode::ProjectContradicted, error.to_string())
+        })?;
 
     let (bindings, binding_diagnostics) = crate::local::load_bindings(&root);
     diagnostics.extend(binding_diagnostics);
 
     let recovery = crate::recovery::ContainerRecovery::from_limits(context.limits());
-    let target = match resolve_target(project, &bindings, resource, &recovery) {
-        Ok(target) => target,
-        Err((code, message)) => {
-            return outcome(Status::Error, refuse(code, message, diagnostics), None);
-        }
-    };
-    let bytes = match target.bytes() {
-        Ok(bytes) => bytes,
-        Err((code, message)) => {
-            return outcome(Status::Error, refuse(code, message, diagnostics), None);
-        }
-    };
+    let target = resolve_target(project, &bindings, resource, &recovery)?;
+    let bytes = target.bytes()?;
     events.emit(OperationEvent::Progress {
         phase: "recover_object",
         completed: bytes.len() as u64,
@@ -155,7 +89,7 @@ pub(crate) fn run(
     });
 
     let profile = resource.export_profile();
-    let encoded = match encode(
+    let encoded = encode(
         project,
         &bindings,
         resource,
@@ -167,12 +101,7 @@ pub(crate) fn run(
             project: request.project.path.as_str(),
             recovery: &recovery,
         },
-    ) {
-        Ok(encoded) => encoded,
-        Err((code, message)) => {
-            return outcome(Status::Error, refuse(code, message, diagnostics), None);
-        }
-    };
+    )?;
     events.emit(OperationEvent::Progress {
         phase: "encode_artifact",
         completed: encoded.len() as u64,
@@ -200,29 +129,20 @@ pub(crate) fn run(
         .collect();
 
     let Some(label) = destination_label(request.project.path.as_str()) else {
-        return outcome(
-            Status::Error,
-            refuse(
-                DiagnosticCode::RequestSourceNameInvalid,
-                format!(
-                    "{:?} has no last component a write plan can name",
-                    request.project.path.as_str()
-                ),
-                diagnostics,
+        return Err(Diagnostic::error(
+            DiagnosticCode::RequestSourceNameInvalid,
+            format!(
+                "{:?} has no last component a write plan can name",
+                request.project.path.as_str()
             ),
-            None,
-        );
+        ));
     };
     let sha256 = amiga_core::sha256(&encoded);
     let plan = WritePlan::new(
         &label,
         DestinationKind::Directory,
         request.policy,
-        vec![PlannedOutput {
-            path: path.clone(),
-            size: encoded.len() as u64,
-            sha256: sha256.clone(),
-        }],
+        vec![PlannedOutput::new(path.clone(), &encoded)],
         Vec::new(),
     );
 
@@ -243,35 +163,8 @@ pub(crate) fn run(
         ))
     };
 
-    let approved = match mode {
-        NormalizedMode::Prepare => {
-            return outcome(Status::Prepared, diagnostics, result(plan, false));
-        }
-        NormalizedMode::CommitReviewed {
-            approved_plan_sha256,
-        } => approved_plan_sha256,
-        NormalizedMode::Read => {
-            return outcome(
-                Status::Error,
-                refuse(
-                    DiagnosticCode::RequestExecutionModeUnsupported,
-                    "`project.resource.export` writes; ask for `prepare` or `commit_reviewed`"
-                        .to_owned(),
-                    diagnostics,
-                ),
-                None,
-            );
-        }
-    };
-    if !plan.is_approved_by(approved) {
-        diagnostics.push(Diagnostic::error(
-            DiagnosticCode::OutputPlanChanged,
-            format!(
-                "the approved plan {approved} is not the plan this request produces ({})",
-                plan.plan_sha256
-            ),
-        ));
-        return outcome(Status::Conflict, diagnostics, result(plan, false));
+    if let Some(status) = withheld_edit(&plan.plan_sha256, mode, diagnostics)? {
+        return Ok((status, result(plan, false)));
     }
 
     // The file, then the record that makes it live. A failure between the two
@@ -281,26 +174,16 @@ pub(crate) fn run(
     if let Err(error) =
         amiga_core::safepath::prepare_output_file(&target, request.policy.permits_replacement())
     {
-        return outcome(
-            Status::Error,
-            refuse(
-                DiagnosticCode::OutputDestinationRefused,
-                format!("{path}: {error}"),
-                diagnostics,
-            ),
-            None,
-        );
+        return Err(Diagnostic::error(
+            DiagnosticCode::OutputDestinationRefused,
+            format!("{path}: {error}"),
+        ));
     }
     if let Err(error) = std::fs::write(&target, &encoded) {
-        return outcome(
-            Status::Error,
-            refuse(
-                DiagnosticCode::OutputDestinationRefused,
-                format!("{path}: {error}"),
-                diagnostics,
-            ),
-            None,
-        );
+        return Err(Diagnostic::error(
+            DiagnosticCode::OutputDestinationRefused,
+            format!("{path}: {error}"),
+        ));
     }
 
     let mut edits: Vec<amiga_project::Edit> = superseded
@@ -328,21 +211,16 @@ pub(crate) fn run(
     let write = amiga_project::EditPlan::prepare(&root, &project.root.documents, edits)
         .and_then(|plan| plan.apply());
     if let Err(error) = write {
-        return outcome(
-            Status::Error,
-            refuse(
-                DiagnosticCode::OutputPlanChanged,
-                format!(
-                    "{path} was written and could not be recorded: {error}; the file is \
-                     unreferenced and can be removed"
-                ),
-                diagnostics,
+        return Err(Diagnostic::error(
+            DiagnosticCode::OutputPlanChanged,
+            format!(
+                "{path} was written and could not be recorded: {error}; the file is \
+                 unreferenced and can be removed"
             ),
-            None,
-        );
+        ));
     }
 
-    outcome(Status::Success, diagnostics, result(plan, true))
+    Ok((Status::Success, result(plan, true)))
 }
 
 /// Where a resource's bytes are, once its target has been resolved to one frame.
@@ -370,7 +248,7 @@ struct ResolvedTarget {
 
 impl ResolvedTarget {
     /// The recovered range, in whichever frame the target named it.
-    fn bytes(&self) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+    fn bytes(&self) -> Result<Vec<u8>, Diagnostic> {
         let region: &[u8] = match self.hunk {
             None => &self.object,
             Some(hunk) => self.segment(hunk)?,
@@ -382,7 +260,7 @@ impl ResolvedTarget {
             .and_then(|end| region.get(start..end))
             .map(<[u8]>::to_vec)
             .ok_or_else(|| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::ProjectContradicted,
                     format!(
                         "the target names bytes {}..{} of {}, which holds {}",
@@ -399,9 +277,9 @@ impl ResolvedTarget {
     }
 
     /// One hunk's bytes, from the recovered image.
-    fn segment(&self, hunk: u32) -> Result<&[u8], (DiagnosticCode, String)> {
+    fn segment(&self, hunk: u32) -> Result<&[u8], Diagnostic> {
         let executable = amiga_hunk::Executable::parse(&self.object).map_err(|error| {
-            (
+            Diagnostic::error(
                 DiagnosticCode::AnalysisHunkUnreadable,
                 format!("{} is not a LoadSeg image: {error}", self.object_id),
             )
@@ -410,7 +288,7 @@ impl ResolvedTarget {
             .segment(hunk)
             .map(|segment| segment.bytes)
             .ok_or_else(|| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::ProjectContradicted,
                     format!("{} has no hunk {hunk}", self.object_id),
                 )
@@ -424,10 +302,10 @@ impl ResolvedTarget {
     /// LoadSeg image is converted through the segment whose file bytes cover it
     /// — the same conversion the image's own layout defines, so a `code`
     /// resource written against a file offset still exports.
-    fn in_hunk(&self) -> Result<(u32, u32, u32), (DiagnosticCode, String)> {
+    fn in_hunk(&self) -> Result<(u32, u32, u32), Diagnostic> {
         let narrow = |value: u64, what: &str| {
             u32::try_from(value).map_err(|_| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::ProjectResourceUnexportable,
                     format!("a {what} of {value} is more than a hunk offset can name"),
                 )
@@ -439,7 +317,7 @@ impl ResolvedTarget {
             return Ok((hunk, start, start.saturating_add(length)));
         }
         let executable = amiga_hunk::Executable::parse(&self.object).map_err(|error| {
-            (
+            Diagnostic::error(
                 DiagnosticCode::AnalysisHunkUnreadable,
                 format!("{} is not a LoadSeg image: {error}", self.object_id),
             )
@@ -454,7 +332,7 @@ impl ResolvedTarget {
                     && end <= segment.file_offset.saturating_add(segment.bytes.len())
             })
             .ok_or_else(|| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::ProjectResourceUnexportable,
                     format!(
                         "bytes {start}..{end} of {} lie in no single hunk, so there is no \
@@ -476,7 +354,7 @@ fn resource_bytes(
     bindings: &amiga_project::Bindings,
     resource: &Resource,
     recovery: &crate::recovery::ContainerRecovery,
-) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+) -> Result<Vec<u8>, Diagnostic> {
     resolve_target(project, bindings, resource, recovery)?.bytes()
 }
 
@@ -492,7 +370,7 @@ fn resolve_target(
     bindings: &amiga_project::Bindings,
     resource: &Resource,
     recovery: &crate::recovery::ContainerRecovery,
-) -> Result<ResolvedTarget, (DiagnosticCode, String)> {
+) -> Result<ResolvedTarget, Diagnostic> {
     use amiga_project::document::Target;
 
     let recover = |object_id: &str| {
@@ -503,7 +381,7 @@ fn resolve_target(
             object_id,
             recovery.verification_limits(),
         )
-        .map_err(|reason| (DiagnosticCode::ProjectContradicted, reason))
+        .map_err(|reason| Diagnostic::error(DiagnosticCode::ProjectContradicted, reason))
     };
 
     match resource.target() {
@@ -550,7 +428,7 @@ fn resolve_target(
             let (hunk, offset) = index
                 .to_hunk_offset(image_id, load_map_id, address)
                 .ok_or_else(|| {
-                    (
+                    Diagnostic::error(
                         DiagnosticCode::ProjectContradicted,
                         format!(
                             "{address} is not in any segment of load map {load_map_id} of \
@@ -573,7 +451,7 @@ fn resolve_target(
         // register value nothing here knows, and an entity target names another
         // record rather than bytes. Neither is a byte range this could export
         // without inventing the part that is missing.
-        other => Err((
+        other => Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             format!(
                 "{} names a {} target, which names no byte range to export",
@@ -588,7 +466,7 @@ fn resolve_target(
 fn image_object(
     project: &amiga_project::document::Project,
     image_id: &str,
-) -> Result<String, (DiagnosticCode, String)> {
+) -> Result<String, Diagnostic> {
     project
         .programs
         .iter()
@@ -596,7 +474,7 @@ fn image_object(
         .find(|image| image.id == image_id)
         .map(|image| image.object_id.clone())
         .ok_or_else(|| {
-            (
+            Diagnostic::error(
                 DiagnosticCode::ProjectContradicted,
                 format!("no image {image_id} in this project"),
             )
@@ -639,7 +517,7 @@ fn encode(
     bytes: &[u8],
     media_type: &str,
     located: &Located<'_>,
-) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+) -> Result<Vec<u8>, Diagnostic> {
     match (resource, media_type) {
         // The three listings. Each is routed to the operation that owns the
         // decode rather than decoded again here: an export must be the answer
@@ -699,7 +577,7 @@ fn encode(
                     amiga_hw::PlaneOrder::ChunkInterleaved(amiga_hw::Chunk::Longword)
                 }
                 Some(other) => {
-                    return Err((
+                    return Err(Diagnostic::error(
                         DiagnosticCode::ProjectResourceUnexportable,
                         format!("{other:?} is not a plane order this build can read"),
                     ));
@@ -710,7 +588,7 @@ fn encode(
                 let (width, height) = (*width as usize, *height as usize);
                 let needed = width.saturating_mul(height);
                 let pixels = bytes.get(..needed).ok_or_else(|| {
-                    (
+                    Diagnostic::error(
                         DiagnosticCode::GraphicsPlanarUndecodable,
                         format!(
                             "{width}x{height} needs {needed} byte(s), and {} are there",
@@ -727,7 +605,10 @@ fn encode(
             } else {
                 amiga_hw::deinterleave(bytes, *width as usize, *height as usize, *planes, order)
                     .map_err(|error| {
-                        (DiagnosticCode::GraphicsPlanarUndecodable, error.to_string())
+                        Diagnostic::error(
+                            DiagnosticCode::GraphicsPlanarUndecodable,
+                            error.to_string(),
+                        )
                     })?
             };
             let colors = 1_usize << u32::from(*planes);
@@ -735,13 +616,14 @@ fn encode(
                 Some(id) => palette_rgb(project, bindings, id, colors, located.recovery)?,
                 None => grayscale(colors),
             };
-            amiga_hw::encode_indexed_png(&image, &rgb, None)
-                .map_err(|error| (DiagnosticCode::GraphicsEncodeFailed, error.to_string()))
+            amiga_hw::encode_indexed_png(&image, &rgb, None).map_err(|error| {
+                Diagnostic::error(DiagnosticCode::GraphicsEncodeFailed, error.to_string())
+            })
         }
         (Resource::Palette { format, count, .. }, "image/png") => {
             let colors = decode_palette(bytes, format, *count)?;
             let image = amiga_hw::palette::swatches(colors.len(), 16, 8).ok_or_else(|| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::GraphicsOutputTooLarge,
                     "the swatch geometry does not describe a drawable sheet".to_owned(),
                 )
@@ -750,8 +632,9 @@ fn encode(
                 .iter()
                 .flat_map(|word| amiga_hw::rgb4_to_rgb8(*word))
                 .collect();
-            amiga_hw::encode_indexed_png(&image, &rgb, None)
-                .map_err(|error| (DiagnosticCode::GraphicsEncodeFailed, error.to_string()))
+            amiga_hw::encode_indexed_png(&image, &rgb, None).map_err(|error| {
+                Diagnostic::error(DiagnosticCode::GraphicsEncodeFailed, error.to_string())
+            })
         }
         (
             Resource::Audio {
@@ -762,17 +645,19 @@ fn encode(
             "audio/wav",
         ) => match encoding.as_str() {
             "8svx" => {
-                let sample = amiga_iff::parse_8svx(bytes)
-                    .map_err(|error| (DiagnosticCode::AudioSampleUnreadable, error.to_string()))?;
-                amiga_iff::encode_pcm(sample.pcm(), sample.sample_rate().get())
-                    .map_err(|error| (DiagnosticCode::AudioEncodeFailed, error.to_string()))
+                let sample = amiga_iff::parse_8svx(bytes).map_err(|error| {
+                    Diagnostic::error(DiagnosticCode::AudioSampleUnreadable, error.to_string())
+                })?;
+                amiga_iff::encode_pcm(sample.pcm(), sample.sample_rate().get()).map_err(|error| {
+                    Diagnostic::error(DiagnosticCode::AudioEncodeFailed, error.to_string())
+                })
             }
             "raw_pcm8" => {
                 // Raw Paula bytes carry no rate, so the resource has to have
                 // recorded one; guessing would produce a file that plays at the
                 // wrong speed and says nothing about it.
                 let rate = sample_rate.ok_or_else(|| {
-                    (
+                    Diagnostic::error(
                         DiagnosticCode::ProjectResourceUnexportable,
                         format!(
                             "{} is raw PCM, which carries no sample rate; record one on the \
@@ -782,7 +667,7 @@ fn encode(
                     )
                 })?;
                 let rate = u16::try_from(rate).map_err(|_| {
-                    (
+                    Diagnostic::error(
                         DiagnosticCode::AudioEncodeFailed,
                         format!("a rate of {rate} does not fit a WAV header"),
                     )
@@ -790,10 +675,11 @@ fn encode(
                 // Paula samples are signed bytes; the recovered bytes are the
                 // same bits read unsigned.
                 let pcm: Vec<i8> = bytes.iter().map(|byte| *byte as i8).collect();
-                amiga_iff::encode_pcm(&pcm, rate)
-                    .map_err(|error| (DiagnosticCode::AudioEncodeFailed, error.to_string()))
+                amiga_iff::encode_pcm(&pcm, rate).map_err(|error| {
+                    Diagnostic::error(DiagnosticCode::AudioEncodeFailed, error.to_string())
+                })
             }
-            other => Err((
+            other => Err(Diagnostic::error(
                 DiagnosticCode::ProjectResourceUnexportable,
                 format!("this build cannot export a {other} sample as a WAV"),
             )),
@@ -835,7 +721,7 @@ fn encode(
         (Resource::Data { .. } | Resource::Opaque { .. }, "application/octet-stream")
         | (Resource::Image { .. }, "application/octet-stream")
         | (Resource::Audio { .. }, "application/octet-stream") => Ok(bytes.to_vec()),
-        (resource, media_type) => Err((
+        (resource, media_type) => Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             format!(
                 "this build cannot produce {media_type} from a {} resource",
@@ -866,9 +752,10 @@ fn route(
     document: crate::request::OperationRequestDocument,
     bytes: &[u8],
     located: &Located<'_>,
-) -> Result<crate::response::OperationResult, (DiagnosticCode, String)> {
-    let name = crate::source::SourceName::parse("resource")
-        .map_err(|error| (DiagnosticCode::RequestSourceNameInvalid, error.to_string()))?;
+) -> Result<crate::response::OperationResult, Diagnostic> {
+    let name = crate::source::SourceName::parse("resource").map_err(|error| {
+        Diagnostic::error(DiagnosticCode::RequestSourceNameInvalid, error.to_string())
+    })?;
     let mut resolver = crate::source::InMemorySourceResolver::new(
         crate::source::ResolvedSource::new(name, bytes.into()),
     );
@@ -904,12 +791,12 @@ fn route(
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
     if !errors.is_empty() {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             errors.join("; "),
         ));
     }
-    outcome.result.ok_or((
+    outcome.result.ok_or(Diagnostic::error(
         DiagnosticCode::ProjectResourceUnexportable,
         "the decode this export renders produced no result".to_owned(),
     ))
@@ -934,7 +821,7 @@ fn code_listing(
     target: &ResolvedTarget,
     load_map_id: Option<&str>,
     located: &Located<'_>,
-) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+) -> Result<Vec<u8>, Diagnostic> {
     use std::fmt::Write as _;
 
     let (hunk, start, end) = target.in_hunk()?;
@@ -959,7 +846,7 @@ fn code_listing(
         located,
     )?;
     let crate::response::OperationResult::AnalysisCodeDisassemble(listing) = result else {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             "the disassembly returned the wrong result".to_owned(),
         ));
@@ -1009,11 +896,11 @@ fn table_listing(
     row_count: u32,
     row_stride: u32,
     located: &Located<'_>,
-) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+) -> Result<Vec<u8>, Diagnostic> {
     use std::fmt::Write as _;
 
     let Some(type_id) = type_id else {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             format!(
                 "{} declares no `type_id`, so there is no record to decode its rows through",
@@ -1031,7 +918,7 @@ fn table_listing(
         located,
     )?;
     let crate::response::OperationResult::AnalysisTableDecode(table) = result else {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             "the table decode returned the wrong result".to_owned(),
         ));
@@ -1040,7 +927,7 @@ fn table_listing(
     // records of one fact. When they disagree one of them is wrong about these
     // bytes, and a file produced from either would be confidently wrong.
     if u64::from(row_stride) != table.record_size {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectContradicted,
             format!(
                 "{} declares a stride of {row_stride} and {type_id} describes {} byte(s)",
@@ -1073,10 +960,7 @@ fn render_field(field: &crate::response::TableField) -> String {
         TableField::Signed(value) => format!("{value}"),
         TableField::Pointer(value) => format!("{value:#010x}"),
         TableField::Text(text) => format!("{text:?}"),
-        TableField::Bytes(bytes) => bytes
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
+        TableField::Bytes(bytes) => hex(bytes),
     }
 }
 
@@ -1091,7 +975,7 @@ fn copper_listing(
     bytes: &[u8],
     initial_address: Option<&str>,
     located: &Located<'_>,
-) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+) -> Result<Vec<u8>, Diagnostic> {
     use std::fmt::Write as _;
 
     let result = route(
@@ -1102,7 +986,7 @@ fn copper_listing(
         located,
     )?;
     let crate::response::OperationResult::HardwareCopperDecode(copper) = result else {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             "the Copper decode returned the wrong result".to_owned(),
         ));
@@ -1111,7 +995,7 @@ fn copper_listing(
     let base = initial_address
         .map(|address| {
             u32::from_str_radix(address.trim_start_matches("0x"), 16).map_err(|error| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::ProjectContradicted,
                     format!("{address:?} is not a hexadecimal address: {error}"),
                 )
@@ -1202,20 +1086,20 @@ fn palette_rgb(
     id: &str,
     colors: usize,
     recovery: &crate::recovery::ContainerRecovery,
-) -> Result<Vec<u8>, (DiagnosticCode, String)> {
+) -> Result<Vec<u8>, Diagnostic> {
     let palette = project
         .resources
         .iter()
         .flat_map(|document| &document.resources)
         .find(|candidate| candidate.id() == id)
         .ok_or_else(|| {
-            (
+            Diagnostic::error(
                 DiagnosticCode::ProjectContradicted,
                 format!("no resource {id} in this project"),
             )
         })?;
     let Resource::Palette { format, count, .. } = palette else {
-        return Err((
+        return Err(Diagnostic::error(
             DiagnosticCode::ProjectContradicted,
             format!("{id} is a {} where a palette is needed", palette.kind()),
         ));
@@ -1234,17 +1118,13 @@ fn palette_rgb(
 }
 
 /// A palette's stored words, as RGB4.
-fn decode_palette(
-    bytes: &[u8],
-    format: &str,
-    count: u16,
-) -> Result<Vec<u16>, (DiagnosticCode, String)> {
+fn decode_palette(bytes: &[u8], format: &str, count: u16) -> Result<Vec<u16>, Diagnostic> {
     let count = usize::from(count);
     match format {
         "rgb4" => {
             let needed = count.saturating_mul(2);
             let words = bytes.get(..needed).ok_or_else(|| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::GraphicsPaletteWordInvalid,
                     format!(
                         "{count} RGB4 entries need {needed} byte(s), and {} are there",
@@ -1256,7 +1136,7 @@ fn decode_palette(
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                .map(|pair| u16::from_be_bytes(*pair))
                 .collect())
         }
         // Stored as three bytes per entry and narrowed back to the RGB4 the
@@ -1265,7 +1145,7 @@ fn decode_palette(
         "rgb8" => {
             let needed = count.saturating_mul(3);
             let triples = bytes.get(..needed).ok_or_else(|| {
-                (
+                Diagnostic::error(
                     DiagnosticCode::GraphicsPaletteWordInvalid,
                     format!(
                         "{count} RGB8 entries need {needed} byte(s), and {} are there",
@@ -1283,7 +1163,7 @@ fn decode_palette(
                 })
                 .collect())
         }
-        other => Err((
+        other => Err(Diagnostic::error(
             DiagnosticCode::ProjectResourceUnexportable,
             format!("this build cannot read a {other} palette"),
         )),
